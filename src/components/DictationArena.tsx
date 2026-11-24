@@ -13,15 +13,13 @@ interface SegmentProgress {
 
 interface Slot {
   char: string
-  required: boolean
   index: number
 }
 
-const REQUIRED_CHAR = /[A-Za-z0-9 ]/
-
 function charsMatch(input: string, target: string, strictCase: boolean) {
-  const left = input.replace(/[’‘]/g, "'")
-  const right = target.replace(/[’‘]/g, "'")
+  const normalize = (value: string) => value.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[—–]/g, '-')
+  const left = normalize(input)
+  const right = normalize(target)
   return strictCase ? left === right : left.toLowerCase() === right.toLowerCase()
 }
 
@@ -29,23 +27,55 @@ function charsMatch(input: string, target: string, strictCase: boolean) {
 function buildSlotGroups(text: string): Slot[][] {
   const groups: Slot[][] = []
   let word: Slot[] = []
-  let index = 0
-  for (const char of text) {
+  text.split('').forEach((char, index) => {
     if (char === ' ') {
       if (word.length) {
         groups.push(word)
         word = []
       }
-      groups.push([{ char, required: true, index }])
-      index += 1
-      continue
+      groups.push([{ char, index }])
+      return
     }
-    const required = /[A-Za-z0-9]/.test(char)
-    word.push({ char, required, index: required ? index : -1 })
-    if (required) index += 1
-  }
+    word.push({ char, index })
+  })
   if (word.length) groups.push(word)
   return groups
+}
+
+// 键音、错误音、完成提示音：用 Web Audio 合成，无需音频资源
+let audioContext: AudioContext | null = null
+
+function playNote(frequency: number, duration: number, type: OscillatorType, volume: number, delay = 0) {
+  try {
+    if (!audioContext) audioContext = new AudioContext()
+    if (audioContext.state === 'suspended') void audioContext.resume()
+    const start = audioContext.currentTime + delay
+    const oscillator = audioContext.createOscillator()
+    const gain = audioContext.createGain()
+    oscillator.type = type
+    oscillator.frequency.setValueAtTime(frequency, start)
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(volume, start + 0.006)
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
+    oscillator.connect(gain)
+    gain.connect(audioContext.destination)
+    oscillator.start(start)
+    oscillator.stop(start + duration + 0.02)
+  } catch {
+    // 音频不可用时静默降级，不影响输入
+  }
+}
+
+const typingSound = {
+  key: () => playNote(1800, 0.045, 'triangle', 0.035),
+  error: () => {
+    playNote(220, 0.09, 'sawtooth', 0.05)
+    playNote(165, 0.12, 'sawtooth', 0.045, 0.09)
+  },
+  advance: () => {
+    playNote(680, 0.09, 'sine', 0.055)
+    playNote(1020, 0.16, 'sine', 0.05, 0.09)
+  },
 }
 
 // 取区间起点所在的段落：落在两句交界时归属后一句，避免选段后索引被回退
@@ -88,15 +118,14 @@ export default function DictationArena() {
   const [activeIndex, setActiveIndex] = useState(initialIndex)
   const activeSegment = ordered[activeIndex]
   const targetText = useMemo(() => (activeSegment ? activeSegment.text.trim().replace(/\s+/g, ' ') : ''), [activeSegment])
-  const requiredChars = useMemo(() => targetText.split('').filter((char) => REQUIRED_CHAR.test(char)).join(''), [targetText])
   const slotGroups = useMemo(() => buildSlotGroups(targetText), [targetText])
   const targetTokens = useMemo(() => tokenize(targetText), [targetText])
-  const totalChars = requiredChars.length
+  const totalChars = targetText.length
 
   const current = activeSegment ? progress[activeSegment.id] ?? { typed: 0, errors: 0 } : { typed: 0, errors: 0 }
   const typedCount = Math.min(current.typed, totalChars)
   const errorCount = current.errors
-  const typedValue = requiredChars.slice(0, typedCount)
+  const typedValue = targetText.slice(0, typedCount)
   const accuracy = typedCount + errorCount > 0 ? (typedCount / (typedCount + errorCount)) * 100 : 0
   const wpm = elapsed > 0 ? Math.round((typedCount / 5 / elapsed) * 60) : 0
   const wordIndex = Math.max(0, typedValue.split(' ').length - 1)
@@ -194,13 +223,13 @@ export default function DictationArena() {
     const element = event.currentTarget
     clearAdvanceTimer()
     if (totalChars > 0 && typedCount >= totalChars) {
-      element.value = requiredChars
+      element.value = targetText
       element.setSelectionRange(totalChars, totalChars)
       return
     }
     const raw = element.value
     let matched = 0
-    while (matched < raw.length && matched < totalChars && charsMatch(raw[matched], requiredChars[matched], settings.strictCase)) matched += 1
+    while (matched < raw.length && matched < totalChars && charsMatch(raw[matched], targetText[matched], settings.strictCase)) matched += 1
     const rejected = raw.length > matched
     setHintLevel(0)
     setProgress((state) => {
@@ -209,16 +238,21 @@ export default function DictationArena() {
     })
     if (rejected) {
       // 输错不进入缓冲：闪一下并保留已正确输入的部分
+      typingSound.error()
       setFlash(true)
       setFlashCount((count) => count + 1)
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
       flashTimerRef.current = setTimeout(() => setFlash(false), 240)
-      const accepted = requiredChars.slice(0, matched)
+      const accepted = targetText.slice(0, matched)
       element.value = accepted
       element.setSelectionRange(accepted.length, accepted.length)
-    } else if (flash) {
-      setFlash(false)
-      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    } else {
+      if (flash) {
+        setFlash(false)
+        if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+      }
+      if (matched >= totalChars && totalChars > 0) typingSound.advance()
+      else if (matched !== typedCount) typingSound.key()
     }
     if (matched >= totalChars && totalChars > 0) {
       advanceTimerRef.current = setTimeout(() => {
@@ -272,12 +306,16 @@ export default function DictationArena() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // 输入法/部分键盘下 Space 的 key 可能不是空格字符，统一用 code 判定
+      const isSpace = event.code === 'Space' || event.key === ' '
+      if (event.ctrlKey && isSpace) {
+        event.preventDefault()
+        if (!event.repeat) playerRef.current?.toggle()
+        return
+      }
       if (event.key === 'Tab') {
         event.preventDefault()
         playerRef.current?.restart()
-      } else if (event.ctrlKey && event.code === 'Space') {
-        event.preventDefault()
-        playerRef.current?.toggle()
       } else if (event.ctrlKey && event.key === 'ArrowLeft') {
         event.preventDefault()
         playerRef.current?.seek(-3)
@@ -292,8 +330,8 @@ export default function DictationArena() {
         finishEarly()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [finishEarly, showHint])
 
   if (!project) return null
@@ -307,7 +345,7 @@ export default function DictationArena() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1120px] px-6 py-5">
-          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={setRegion} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} compact collapsibleVideo />
+          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={setRegion} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} compact collapsibleVideo loop={false} />
 
           <section className="panel relative mt-4 flex min-h-[400px] flex-col overflow-hidden" onClick={() => inputRef.current?.focus()}>
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#eef0f4] px-6">
@@ -327,16 +365,13 @@ export default function DictationArena() {
 
             {activeSegment ? (
               <div className="relative flex flex-1 flex-col transition-colors focus-within:bg-[#fbfcff]">
-                <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-x-1.5 gap-y-3 px-10 py-10">
+                <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-y-3 px-10 py-10">
                   {slotGroups.map((group, groupIndex) => (
                     <span key={groupIndex} className="inline-flex items-center">
                       {group.map((slot, slotIndex) => {
-                        const width = slot.char === ' ' ? 'w-[18px]' : 'w-[15px]'
-                        if (!slot.required) {
-                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] text-[#aab2c2]`}>{slot.char}</span>
-                        }
+                        const width = slot.char === ' ' ? 'w-[11px]' : 'w-[15px]'
                         if (slot.index < typedCount) {
-                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] font-semibold text-ink`}>{slot.char}</span>
+                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] font-semibold text-mint`}>{slot.char}</span>
                         }
                         if (slot.index === typedCount) {
                           return (
@@ -345,7 +380,7 @@ export default function DictationArena() {
                             </span>
                           )
                         }
-                        return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center`}><span className={`block h-[2px] ${slot.char === ' ' ? 'w-[12px]' : 'w-[9px]'} rounded-full bg-[#d9dee9]`} /></span>
+                        return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center`}><span className={`block h-[2px] ${slot.char === ' ' ? 'w-[6px]' : 'w-[9px]'} rounded-full bg-[#d9dee9]`} /></span>
                       })}
                     </span>
                   ))}
@@ -359,7 +394,7 @@ export default function DictationArena() {
 
                 <textarea
                   ref={inputRef}
-                  value={completed ? requiredChars : typedValue}
+                  value={completed ? targetText : typedValue}
                   onChange={handleInputChange}
                   onFocus={() => setFocused(true)}
                   onBlur={() => setFocused(false)}
@@ -368,7 +403,11 @@ export default function DictationArena() {
                     const end = element.value.length
                     if (element.selectionStart !== end || element.selectionEnd !== end) element.setSelectionRange(end, end)
                   }}
-                  onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.preventDefault()
+                    // 播放快捷键不能被当作文本输入写入
+                    if (event.ctrlKey && (event.code === 'Space' || event.key === ' ')) event.preventDefault()
+                  }}
                   readOnly={completed}
                   aria-label="听写输入"
                   autoCapitalize="off"

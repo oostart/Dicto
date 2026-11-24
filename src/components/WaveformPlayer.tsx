@@ -22,9 +22,11 @@ interface Props {
   onPlaybackRateChange: (rate: number) => void
   compact?: boolean
   collapsibleVideo?: boolean
+  /** 播放到区间末尾后是否自动回播，练习页关闭该行为 */
+  loop?: boolean
 }
 
-const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer({ project, region, onRegionChange, playbackRate, onPlaybackRateChange, compact = false, collapsibleVideo = false }, ref) {
+const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer({ project, region, onRegionChange, playbackRate, onPlaybackRateChange, compact = false, collapsibleVideo = false, loop = true }, ref) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLVideoElement>(null)
   const wavesurferRef = useRef<WaveSurfer | null>(null)
@@ -37,6 +39,8 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   const settings = useAppStore((state) => state.settings)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  const loopRef = useRef(loop)
+  loopRef.current = loop
   const setCurrentProject = useAppStore((state) => state.setCurrentProject)
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
@@ -88,6 +92,11 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       setCurrentTime(time)
       const activeRegion = regionRef.current
       if (!activeRegion || looping.current || time < activeRegion.end - 0.025) return
+      // 练习页不需要自动回播：读完区间直接停下，下次播放从区间起点重新开始
+      if (!loopRef.current) {
+        if (wavesurfer.isPlaying()) wavesurfer.pause()
+        return
+      }
       looping.current = true
       wavesurfer.pause()
       if (loopTimerRef.current) clearTimeout(loopTimerRef.current)
