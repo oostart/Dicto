@@ -30,6 +30,18 @@ export default function SubtitleEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Ctrl + Space 播放 / 暂停，与练习页保持一致
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isSpace = event.code === 'Space' || event.key === ' '
+      if (!event.ctrlKey || !isSpace) return
+      event.preventDefault()
+      if (!event.repeat) playerRef.current?.toggle()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
   const selectedSegments = useMemo(() => segments.filter((segment) => selectedIds.includes(segment.id)).sort((a, b) => a.seq_index - b.seq_index), [segments, selectedIds])
   const editedCount = segments.filter((segment) => segment.is_edited).length
   if (!project) return null
@@ -47,6 +59,7 @@ export default function SubtitleEditor() {
   const selectSegment = (segment: Segment, play = false) => {
     setActiveId(segment.id)
     setRegion({ start: segment.start_time, end: segment.end_time })
+    playerRef.current?.focusRange(segment.start_time, segment.end_time)
     if (play) playerRef.current?.playRange(segment.start_time, segment.end_time)
   }
 
@@ -122,7 +135,15 @@ export default function SubtitleEditor() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1320px] p-6">
-          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={(next) => commitRegion(next)} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} />
+          <WaveformPlayer
+            ref={playerRef}
+            project={project}
+            region={region}
+            onRegionChange={(next) => commitRegion(next)}
+            playbackRate={playbackRate}
+            onPlaybackRateChange={setPlaybackRate}
+            loop={false}
+          />
 
           <div className="mt-5 grid min-h-[480px] grid-cols-[minmax(0,1fr)_264px] gap-5">
             <section className="panel min-w-0 overflow-hidden">

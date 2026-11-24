@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin from 'wavesurfer.js/dist/plugins/regions.esm.js'
-import { AlertTriangle, AudioLines, ChevronDown, ChevronUp, Film, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react'
+import { AlertTriangle, AudioLines, ChevronDown, ChevronUp, Film, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region } from '../types'
 import { clamp, formatTime } from '../utils/format'
 import { useAppStore } from '../stores/useAppStore'
@@ -11,6 +11,8 @@ export interface WaveformPlayerHandle {
   restart: () => void
   seek: (offset: number) => void
   playRange: (start: number, end: number) => void
+  /** 只把视图平滑滚动到指定区间，不播放 */
+  focusRange: (start: number, end: number) => void
   pause: () => void
 }
 
@@ -27,6 +29,10 @@ interface Props {
   /** 沉浸模式：清晰视频主画面，播放器改为玻璃卡片 */
   immersive?: boolean
 }
+
+const PREVIEW_REGION_ID = 'preview'
+const ZOOM_STEPS = [20, 30, 40, 60, 80, 120]
+const DEFAULT_ZOOM = 40
 
 const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer({ project, region, onRegionChange, playbackRate, onPlaybackRateChange, compact = false, collapsibleVideo = false, loop = true, immersive = false }, ref) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -52,6 +58,9 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   const [useOriginal, setUseOriginal] = useState(Boolean(project.source_url))
   const [mediaWarning, setMediaWarning] = useState('')
   const [loadError, setLoadError] = useState('')
+  const [pxPerSec, setPxPerSec] = useState(DEFAULT_ZOOM)
+  const pxPerSecRef = useRef(pxPerSec)
+  pxPerSecRef.current = pxPerSec
 
   regionRef.current = region
   onRegionChangeRef.current = onRegionChange
@@ -80,11 +89,10 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       barRadius: 2,
       normalize: true,
       dragToSeek: true,
-      minPxPerSec: 40,
+      minPxPerSec: pxPerSecRef.current,
       plugins: [regions],
     })
     wavesurferRef.current = wavesurfer
-    regions.enableDragSelection({ color: 'rgba(81, 103, 246, 0.14)' })
 
     wavesurfer.on('ready', () => {
       setReady(true)
@@ -113,12 +121,9 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       }, settingsRef.current.loopPause * 1000)
     })
     wavesurfer.on('error', (error) => setLoadError(error instanceof Error ? error.message : '音频波形加载失败'))
-    regions.on('region-created', (created) => {
-      regions.getRegions().forEach((item) => { if (item.id !== created.id) item.remove() })
-      if (!programmaticRegion.current) onRegionChangeRef.current({ start: created.start, end: created.end })
-    })
     regions.on('region-updated', (updated) => {
-      if (!programmaticRegion.current) onRegionChangeRef.current({ start: updated.start, end: updated.end })
+      if (programmaticRegion.current || updated.id !== PREVIEW_REGION_ID) return
+      onRegionChangeRef.current({ start: updated.start, end: updated.end })
     })
 
     return () => {
@@ -130,21 +135,20 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     }
   }, [project.id, mediaUrl, useOriginal])
 
+  // 练习区间实框：可直接拖动整体、拖左右边缘调整起止
   useEffect(() => {
     const regions = regionsRef.current
     if (!regions) return
     programmaticRegion.current = true
-    const existing = regions.getRegions()
+    const preview = regions.getRegions().find((item) => item.id === PREVIEW_REGION_ID)
     if (region && region.end > region.start) {
-      if (existing.length) {
-        // 右侧时间框/外部队列改动时，直接就地更新已选区，避免反复销毁重建造成闪烁
-        existing[0].setOptions({ start: region.start, end: region.end })
-        existing.slice(1).forEach((item) => item.remove())
+      if (preview) {
+        preview.setOptions({ start: region.start, end: region.end, drag: true, resize: true })
       } else if (ready) {
-        regions.addRegion({ start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
+        regions.addRegion({ id: PREVIEW_REGION_ID, start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
       }
-    } else {
-      existing.forEach((item) => item.remove())
+    } else if (preview) {
+      preview.remove()
     }
     queueMicrotask(() => { programmaticRegion.current = false })
   }, [region?.start, region?.end, ready])
@@ -153,13 +157,48 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
 
+  // 把指定区间滚到视口中间：区间已经完整可见时不动，避免点一下就把原来的位置滑走
+  const scrollToRange = (start: number, end: number, smooth = true) => {
+    const wavesurfer = wavesurferRef.current
+    const container = wavesurfer?.getWrapper()?.parentElement
+    if (!wavesurfer || !container) return
+    const total = wavesurfer.getDuration()
+    const width = container.clientWidth
+    if (!total || !width) return
+    const pxPerSec = container.scrollWidth / total
+    const left = start * pxPerSec
+    const right = end * pxPerSec
+    const padding = 24
+    const viewLeft = container.scrollLeft
+    const viewRight = viewLeft + width
+    if (left >= viewLeft + padding && right <= viewRight - padding) return
+    const rangeWidth = Math.max(0, right - left)
+    const target = rangeWidth > width - padding * 2
+      ? left - padding
+      : left - (width - rangeWidth) / 2
+    container.scrollTo({
+      left: Math.max(0, Math.min(container.scrollWidth - width, target)),
+      behavior: smooth ? 'smooth' : 'auto',
+    })
+  }
+
   // 首次载入后把视图滚动到当前练习区间，避免选区在可视区域外
   useEffect(() => {
     if (!ready) return
     const activeRegion = regionRef.current
-    if (activeRegion) wavesurferRef.current?.setScrollTime(activeRegion.start)
+    if (activeRegion) scrollToRange(activeRegion.start, activeRegion.end, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])
+
+  const applyZoom = (next: number) => {
+    const wavesurfer = wavesurferRef.current
+    if (!wavesurfer || !ready) return
+    const value = clamp(next, ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.length - 1])
+    setPxPerSec(value)
+    wavesurfer.zoom(value)
+    const activeRegion = regionRef.current
+    if (activeRegion) requestAnimationFrame(() => scrollToRange(activeRegion.start, activeRegion.end))
+  }
 
   const toggle = () => {
     const wavesurfer = wavesurferRef.current
@@ -207,6 +246,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     restart,
     seek,
     pause: () => wavesurferRef.current?.pause(),
+    focusRange: (start, end) => scrollToRange(start, end),
     playRange: (start, end) => {
       const wavesurfer = wavesurferRef.current
       if (!wavesurfer || !ready) return
@@ -217,9 +257,8 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       looping.current = false
       // 立即同步区间，避免切换段落后 timeupdate 仍按旧区间判断导致跳回上一段
       regionRef.current = { start, end }
-      onRegionChangeRef.current({ start, end })
       wavesurfer.setTime(start)
-      wavesurfer.setScrollTime(start)
+      scrollToRange(start, end)
       void wavesurfer.play()
     },
   }), [ready])
@@ -235,11 +274,17 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     }
   }
 
+  const zoomIndex = Math.max(0, ZOOM_STEPS.indexOf(pxPerSec))
+  const zoomLabel = `${Math.round((pxPerSec / DEFAULT_ZOOM) * 100)}%`
+  const zoomButtonClass = immersive
+    ? 'flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30'
+    : 'flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:cursor-not-allowed disabled:opacity-30'
+
   return (
     <section className={immersive ? 'flex min-h-0 flex-1 flex-col gap-3' : 'overflow-hidden rounded-2xl border border-[#e5e8ef] bg-white'}>
       <div className={immersive ? 'hidden' : `flex items-center justify-between border-b border-[#eef0f4] ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}>
         <div className={`flex items-center gap-2 text-xs font-semibold ${immersive ? 'text-white/80' : 'text-[#5e687e]'}`}>{canShowVideo ? <Film size={15} /> : <AudioLines size={15} />}<span>{canShowVideo ? '视频与波形' : '音频波形'}</span>{region && <span className={`ml-2 rounded-md px-2 py-1 font-mono text-[10px] font-medium ${immersive ? 'bg-white/10 text-white/85' : 'bg-[#f0f2ff] text-accent'}`}>{formatTime(region.start, true)} — {formatTime(region.end, true)}</span>}</div>
-        {!immersive && <div className="flex items-center gap-3 text-[10px] text-muted"><span className="hidden sm:inline">在波形上拖拽可重选练习区间</span>{collapsibleVideo && canShowVideo && <button className="flex items-center gap-1 hover:text-ink" onClick={() => setVideoVisible(!videoVisible)}>{videoVisible ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{videoVisible ? '收起视频' : '展开视频'}</button>}</div>}
+        {!immersive && <div className="flex items-center gap-3 text-[10px] text-muted"><span className="hidden sm:inline">拖动波形上的选区可调整练习区间</span>{collapsibleVideo && canShowVideo && <button className="flex items-center gap-1 hover:text-ink" onClick={() => setVideoVisible(!videoVisible)}>{videoVisible ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{videoVisible ? '收起视频' : '展开视频'}</button>}</div>}
       </div>
 
       {project.source_path && project.source_exists === false && <div className={`flex items-center justify-between gap-3 px-5 py-2.5 text-xs ${immersive ? 'text-white/70' : 'bg-amber-50 text-amber-800'}`}><span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span><button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button></div>}
@@ -286,8 +331,15 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
             <button className={immersive ? 'glass-btn' : 'icon-btn'} onClick={(event) => { event.currentTarget.blur(); seek(3) }} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
             <div className={`ml-3 font-mono text-[11px] tabular-nums ${immersive ? 'text-white/50' : 'text-muted'}`}><span className={immersive ? 'text-white' : 'text-ink'}>{formatTime(currentTime, true)}</span><span className="mx-1.5 text-[#c5cad4]">/</span>{formatTime(duration, true)}</div>
           </div>
-          <div className={`flex items-center rounded-lg p-1 ${immersive ? 'bg-white/10' : 'bg-[#f2f3f7]'}`}>
-            {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? (immersive ? 'bg-white text-[#0b1020] shadow-sm' : 'bg-white text-accent shadow-sm') : (immersive ? 'text-white/60 hover:text-white' : 'text-muted hover:text-ink')}`}>{rate}x</button>)}
+          <div className="flex items-center gap-2">
+            <div className={`flex items-center rounded-lg p-1 ${immersive ? 'bg-white/10' : 'bg-[#f2f3f7]'}`}>
+              <button type="button" className={zoomButtonClass} disabled={!ready || zoomIndex <= 0} onClick={() => applyZoom(ZOOM_STEPS[Math.max(0, zoomIndex - 1)])} title="缩小波形"><ZoomOut size={13} /></button>
+              <span className={`w-9 text-center font-mono text-[10px] font-semibold tabular-nums ${immersive ? 'text-white/70' : 'text-muted'}`}>{zoomLabel}</span>
+              <button type="button" className={zoomButtonClass} disabled={!ready || zoomIndex >= ZOOM_STEPS.length - 1} onClick={() => applyZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, zoomIndex + 1)])} title="放大波形"><ZoomIn size={13} /></button>
+            </div>
+            <div className={`flex items-center rounded-lg p-1 ${immersive ? 'bg-white/10' : 'bg-[#f2f3f7]'}`}>
+              {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? (immersive ? 'bg-white text-[#0b1020] shadow-sm' : 'bg-white text-accent shadow-sm') : (immersive ? 'text-white/60 hover:text-white' : 'text-muted hover:text-ink')}`}>{rate}x</button>)}
+            </div>
           </div>
         </div>
       </div>

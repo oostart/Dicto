@@ -64,6 +64,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .wave-container { cursor: crosshair; }
 .wave-container ::part(region) { border: 1px solid rgba(81, 103, 246, .6); }
 
+/* 练习区间实框：可拖动整体、拖左右边缘调整起止 */
+.wave-container [part^='region preview'] {
+  border: 1.5px solid rgba(81, 103, 246, .72) !important;
+  border-radius: 4px;
+}
+.wave-container [part*='region-handle'] {
+  border-color: rgba(81, 103, 246, .6) !important;
+  opacity: .7;
+}
+
 input[type='range'] { accent-color: #5167f6; }
 
 @media (prefers-reduced-motion: reduce) {
