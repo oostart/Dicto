@@ -92,6 +92,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       wavesurfer.pause()
       if (loopTimerRef.current) clearTimeout(loopTimerRef.current)
       loopTimerRef.current = setTimeout(() => {
+        loopTimerRef.current = null
         wavesurfer.setTime(activeRegion.start)
         looping.current = false
         void wavesurfer.play()
@@ -119,9 +120,13 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     const regions = regionsRef.current
     if (!regions || !ready) return
     programmaticRegion.current = true
-    regions.clearRegions()
+    const [existing] = regions.getRegions()
     if (region && region.end > region.start) {
-      regions.addRegion({ start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
+      // 右侧面板拖动微调时会高频更新区间，就地修改避免反复销毁重建造成闪烁
+      if (existing) existing.setOptions({ start: region.start, end: region.end })
+      else regions.addRegion({ start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
+    } else if (existing) {
+      existing.remove()
     }
     queueMicrotask(() => { programmaticRegion.current = false })
   }, [region?.start, region?.end, ready])
@@ -130,22 +135,41 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
 
+  // 首次载入后把视图滚动到当前练习区间，避免选区在可视区域外
+  useEffect(() => {
+    if (!ready) return
+    const activeRegion = regionRef.current
+    if (activeRegion) wavesurferRef.current?.setScrollTime(activeRegion.start)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready])
+
   const toggle = () => {
     const wavesurfer = wavesurferRef.current
     if (!wavesurfer || !ready) return
-    if (wavesurfer.isPlaying()) wavesurfer.pause()
-    else {
-      const activeRegion = regionRef.current
-      const time = wavesurfer.getCurrentTime()
-      if (activeRegion && (time < activeRegion.start || time >= activeRegion.end)) wavesurfer.setTime(activeRegion.start)
-      void wavesurfer.play()
+    if (wavesurfer.isPlaying()) {
+      wavesurfer.pause()
+      return
     }
+    const activeRegion = regionRef.current
+    // 区间读完进入循环等待时再次播放，必须从区间起点开始，避免先读到末尾再重播
+    const pendingLoop = loopTimerRef.current !== null
+    if (loopTimerRef.current) {
+      clearTimeout(loopTimerRef.current)
+      loopTimerRef.current = null
+    }
+    looping.current = false
+    const time = wavesurfer.getCurrentTime()
+    if (activeRegion && (pendingLoop || time < activeRegion.start || time >= activeRegion.end - 0.05)) wavesurfer.setTime(activeRegion.start)
+    void wavesurfer.play()
   }
 
   const restart = () => {
     const wavesurfer = wavesurferRef.current
     if (!wavesurfer || !ready) return
-    if (loopTimerRef.current) clearTimeout(loopTimerRef.current)
+    if (loopTimerRef.current) {
+      clearTimeout(loopTimerRef.current)
+      loopTimerRef.current = null
+    }
     looping.current = false
     wavesurfer.setTime(regionRef.current?.start ?? 0)
     void wavesurfer.play()
@@ -168,8 +192,16 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     playRange: (start, end) => {
       const wavesurfer = wavesurferRef.current
       if (!wavesurfer || !ready) return
+      if (loopTimerRef.current) {
+        clearTimeout(loopTimerRef.current)
+        loopTimerRef.current = null
+      }
+      looping.current = false
+      // 立即同步区间，避免切换段落后 timeupdate 仍按旧区间判断导致跳回上一段
+      regionRef.current = { start, end }
       onRegionChangeRef.current({ start, end })
       wavesurfer.setTime(start)
+      wavesurfer.setScrollTime(start)
       void wavesurfer.play()
     },
   }), [ready])
@@ -211,14 +243,14 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
 
       <div className={`flex items-center justify-between border-t border-[#eef0f4] ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
         <div className="flex items-center gap-1">
-          <button className="icon-btn" onClick={restart} title="从区间起点重播 (Tab)"><RotateCcw size={16} /></button>
-          <button className="icon-btn" onClick={() => seek(-3)} title="快退 3 秒 (Ctrl + ←)"><SkipBack size={17} /></button>
-          <button onClick={toggle} disabled={!ready} className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition hover:bg-accent disabled:opacity-40" title="播放 / 暂停 (Ctrl + Space)">{playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}</button>
-          <button className="icon-btn" onClick={() => seek(3)} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
+          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title="从区间起点重播 (Tab)"><RotateCcw size={16} /></button>
+          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title="快退 3 秒 (Ctrl + ←)"><SkipBack size={17} /></button>
+          <button onClick={(event) => { event.currentTarget.blur(); toggle() }} disabled={!ready} className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition hover:bg-accent disabled:opacity-40" title="播放 / 暂停 (Ctrl + Space)">{playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}</button>
+          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
           <div className="ml-3 font-mono text-[11px] tabular-nums text-muted"><span className="text-ink">{formatTime(currentTime, true)}</span><span className="mx-1.5 text-[#c5cad4]">/</span>{formatTime(duration, true)}</div>
         </div>
         <div className="flex items-center rounded-lg bg-[#f2f3f7] p-1">
-          {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={() => onPlaybackRateChange(rate)} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? 'bg-white text-accent shadow-sm' : 'text-muted hover:text-ink'}`}>{rate}x</button>)}
+          {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? 'bg-white text-accent shadow-sm' : 'text-muted hover:text-ink'}`}>{rate}x</button>)}
         </div>
       </div>
     </section>

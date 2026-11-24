@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, Combine, Edit3, ListChecks, Loader2, Play, Scissors, Sparkles } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
 import type { Segment } from '../types'
-import { formatTime } from '../utils/format'
+import { clamp, formatTime, parseTimeInput } from '../utils/format'
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings } = useAppStore()
@@ -17,6 +17,12 @@ export default function SubtitleEditor() {
   const selectedSegments = useMemo(() => segments.filter((segment) => selectedIds.includes(segment.id)).sort((a, b) => a.seq_index - b.seq_index), [segments, selectedIds])
   const editedCount = segments.filter((segment) => segment.is_edited).length
   if (!project) return null
+
+  const selectionRange = selectedSegments.length
+    ? { start: selectedSegments[0].start_time, end: selectedSegments[selectedSegments.length - 1].end_time }
+    : null
+  const range = region && region.end > region.start ? region : selectionRange
+  const mediaDuration = project.duration > 0 ? project.duration : range?.end ?? 0
 
   const playSegment = (segment: Segment) => {
     setActiveId(segment.id)
@@ -110,8 +116,27 @@ export default function SubtitleEditor() {
             <aside className="space-y-4">
               <section className="panel p-5">
                 <div className="flex items-center justify-between"><h3 className="text-sm font-bold">练习区间</h3><span className="rounded-md bg-[#f0f2ff] px-2 py-1 text-[10px] font-bold text-accent">{selectedSegments.length || '—'} 句</span></div>
-                {selectedSegments.length ? <><div className="mt-4 rounded-xl bg-[#f7f8fb] p-4"><p className="text-[10px] text-muted">开始时间</p><p className="mt-1 font-mono text-sm font-semibold">{formatTime(selectedSegments[0].start_time, true)}</p><p className="mt-3 text-[10px] text-muted">结束时间</p><p className="mt-1 font-mono text-sm font-semibold">{formatTime(selectedSegments[selectedSegments.length - 1].end_time, true)}</p></div><button className="btn-secondary mt-3 w-full text-xs" onClick={applySelection}>设为当前练习区间</button></> : <div className="mt-4 rounded-xl border border-dashed border-[#dfe3eb] px-4 py-6 text-center"><ListChecks size={22} className="mx-auto text-[#b1b8c6]" /><p className="mt-3 text-xs font-medium text-[#616b7f]">勾选连续句子</p><p className="mt-1.5 text-[11px] leading-5 text-muted">自动合并为一段循环练习区间</p></div>}
-                {region && <div className="mt-4 border-t border-[#eef0f4] pt-4 text-[11px] text-muted"><div className="flex justify-between"><span>当前区间</span><span className="font-mono text-ink">{formatTime(region.end - region.start)}</span></div></div>}
+                {range ? <>
+                  <div className="mt-4 space-y-1 rounded-xl bg-[#f7f8fb] p-3">
+                    <TimeField
+                      label="开始时间"
+                      value={range.start}
+                      min={0}
+                      max={Math.max(0, range.end - 0.1)}
+                      onChange={(value, persist) => setRegion({ start: value, end: range.end }, persist)}
+                    />
+                    <TimeField
+                      label="结束时间"
+                      value={range.end}
+                      min={range.start + 0.1}
+                      max={Math.max(range.end, mediaDuration)}
+                      onChange={(value, persist) => setRegion({ start: range.start, end: value }, persist)}
+                    />
+                  </div>
+                  <p className="mt-2 text-[10px] leading-4 text-muted">按住时间左右拖动微调，双击可输入数字</p>
+                  {selectedSegments.length > 0 && <button className="btn-secondary mt-3 w-full text-xs" onClick={applySelection}>设为当前练习区间</button>}
+                </> : <div className="mt-4 rounded-xl border border-dashed border-[#dfe3eb] px-4 py-6 text-center"><ListChecks size={22} className="mx-auto text-[#b1b8c6]" /><p className="mt-3 text-xs font-medium text-[#616b7f]">勾选连续句子</p><p className="mt-1.5 text-[11px] leading-5 text-muted">自动合并为一段循环练习区间</p></div>}
+                {range && <div className="mt-4 border-t border-[#eef0f4] pt-4 text-[11px] text-muted"><div className="flex justify-between"><span>当前区间</span><span className="font-mono text-ink">{formatTime(range.end - range.start)}</span></div></div>}
               </section>
 
               <section className="panel p-5">
@@ -172,6 +197,105 @@ function SubtitleRow({ segment, active, selected, disabled, onPlay, onToggle, on
         <button disabled={disabled} className="icon-btn h-7 w-7" title="在光标处拆分句子" onClick={() => void onSplit(textareaRef.current?.selectionStart)}><Scissors size={13} /></button>
         <button disabled={disabled} className="icon-btn h-7 w-7" title="与下一句合并" onClick={() => void onMerge()}><Combine size={14} /></button>
       </div>
+    </div>
+  )
+}
+
+interface TimeFieldProps {
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (value: number, persist: boolean) => void
+}
+
+function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const dragRef = useRef<{ clientX: number; origin: number; latest: number; moved: boolean } | null>(null)
+  const justDraggedAt = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    }
+  }, [editing])
+
+  // 统一取到 0.1 秒，避免拖动产生 3.8500000001 这类脏数据
+  const normalize = (next: number) => Math.round(clamp(next, min, max) * 10) / 10
+
+  const startDrag = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (editing || event.button !== 0) return
+    event.preventDefault()
+    document.body.style.userSelect = 'none'
+    dragRef.current = { clientX: event.clientX, origin: value, latest: value, moved: false }
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const drag = dragRef.current
+      if (!drag) return
+      const delta = moveEvent.clientX - drag.clientX
+      if (Math.abs(delta) > 1) drag.moved = true
+      if (!drag.moved) return
+      // 1 像素约 0.05 秒，横向拖动即可精细微调
+      drag.latest = normalize(drag.origin + delta * 0.05)
+      onChange(drag.latest, false)
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.style.userSelect = ''
+      const drag = dragRef.current
+      dragRef.current = null
+      if (drag?.moved) {
+        justDraggedAt.current = Date.now()
+        onChange(drag.latest, true)
+      }
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  const openEditor = () => {
+    if (Date.now() - justDraggedAt.current < 300) return
+    setDraft(value.toFixed(1))
+    setEditing(true)
+  }
+
+  const commit = () => {
+    const parsed = parseTimeInput(draft)
+    if (parsed !== null) onChange(normalize(parsed), true)
+    setEditing(false)
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[10px] text-muted">{label}</span>
+      {editing ? (
+        <input
+          ref={inputRef}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commit()
+            else if (event.key === 'Escape') setEditing(false)
+          }}
+          className="w-[92px] rounded-md border border-accent bg-white px-2 py-1 text-right font-mono text-sm font-semibold text-ink outline-none"
+          title="输入秒数（12.5）或 分:秒（01:12.5）"
+        />
+      ) : (
+        <button
+          type="button"
+          onMouseDown={startDrag}
+          onDoubleClick={openEditor}
+          title="按住左右拖动微调，双击输入数字"
+          className="-mr-1 cursor-ew-resize select-none rounded-md px-1.5 py-1 font-mono text-sm font-semibold text-ink transition hover:bg-white hover:text-accent hover:ring-1 hover:ring-[#d9ddea]"
+        >
+          {formatTime(value, true)}
+        </button>
+      )}
     </div>
   )
 }

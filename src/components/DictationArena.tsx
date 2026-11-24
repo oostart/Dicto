@@ -1,80 +1,126 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, Eye, Headphones, Keyboard, Lightbulb, Loader2, RotateCcw, Target, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Eye, Headphones, Keyboard, Lightbulb, Loader2, RotateCcw, Target } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
-import { acceptedSpellings, isWordPrefix, tokenize, wordsEquivalent, type WordToken } from '../utils/textMatcher'
+import { tokenize } from '../utils/textMatcher'
 import { formatTime } from '../utils/format'
+import type { Segment } from '../types'
 
-type WordStatus = 'pending' | 'correct' | 'wrong'
+interface SegmentProgress {
+  typed: number
+  errors: number
+}
+
+interface Slot {
+  char: string
+  required: boolean
+  index: number
+}
+
+const REQUIRED_CHAR = /[A-Za-z0-9 ]/
+
+function charsMatch(input: string, target: string, strictCase: boolean) {
+  const left = input.replace(/[’‘]/g, "'")
+  const right = target.replace(/[’‘]/g, "'")
+  return strictCase ? left === right : left.toLowerCase() === right.toLowerCase()
+}
+
+// 把句子拆成"单词组 + 空格格"，便于换行时只在词与词之间折行
+function buildSlotGroups(text: string): Slot[][] {
+  const groups: Slot[][] = []
+  let word: Slot[] = []
+  let index = 0
+  for (const char of text) {
+    if (char === ' ') {
+      if (word.length) {
+        groups.push(word)
+        word = []
+      }
+      groups.push([{ char, required: true, index }])
+      index += 1
+      continue
+    }
+    const required = /[A-Za-z0-9]/.test(char)
+    word.push({ char, required, index: required ? index : -1 })
+    if (required) index += 1
+  }
+  if (word.length) groups.push(word)
+  return groups
+}
+
+// 取区间起点所在的段落：落在两句交界时归属后一句，避免选段后索引被回退
+function segmentIndexAt(segments: Segment[], time: number) {
+  let index = -1
+  for (let i = 0; i < segments.length; i += 1) {
+    if (segments[i].start_time <= time + 0.02) index = i
+    else break
+  }
+  return index
+}
 
 export default function DictationArena() {
   const { currentProject: project, segments, region, setRegion, setView, settings } = useAppStore()
   const playerRef = useRef<WaveformPlayerHandle>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const composingRef = useRef(false)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const startedAtRef = useRef(Date.now())
   const savedRef = useRef(false)
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
-  const [statuses, setStatuses] = useState<WordStatus[]>([])
-  const [typedValues, setTypedValues] = useState<string[]>([])
-  const [currentIndex, setCurrentIndex] = useState(0)
-  const [input, setInput] = useState('')
-  const [pendingExpansion, setPendingExpansion] = useState('')
+  const [progress, setProgress] = useState<Record<number, SegmentProgress>>({})
   const [hintLevel, setHintLevel] = useState(0)
+  const [focused, setFocused] = useState(false)
+  const [flash, setFlash] = useState(false)
+  const [flashCount, setFlashCount] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const [completed, setCompleted] = useState(false)
   const [finishedEarly, setFinishedEarly] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [imeWarning, setImeWarning] = useState(false)
 
-  const targetSegments = useMemo(() => {
-    if (!region) return []
-    return segments.filter((segment) => segment.end_time > region.start + 0.001 && segment.start_time < region.end - 0.001)
-  }, [segments, region?.start, region?.end])
-  const targetText = useMemo(() => targetSegments.map((segment) => segment.text).join(' '), [targetSegments])
-  const tokens = useMemo(() => tokenize(targetText), [targetText])
-  const correctCount = statuses.filter((status) => status === 'correct').length
-  const attemptedCount = statuses.filter((status) => status !== 'pending').length
-  const accuracy = tokens.length ? (correctCount / tokens.length) * 100 : 0
-  const wpm = elapsed > 0 ? Math.round((correctCount / elapsed) * 60) : 0
+  const ordered = useMemo(() => [...segments].sort((a, b) => a.seq_index - b.seq_index), [segments])
+  const [initialIndex] = useState(() => {
+    if (!region) return 0
+    const index = segmentIndexAt(ordered, region.start)
+    return index >= 0 ? index : 0
+  })
+  const [activeIndex, setActiveIndex] = useState(initialIndex)
+  const activeSegment = ordered[activeIndex]
+  const targetText = useMemo(() => (activeSegment ? activeSegment.text.trim().replace(/\s+/g, ' ') : ''), [activeSegment])
+  const requiredChars = useMemo(() => targetText.split('').filter((char) => REQUIRED_CHAR.test(char)).join(''), [targetText])
+  const slotGroups = useMemo(() => buildSlotGroups(targetText), [targetText])
+  const targetTokens = useMemo(() => tokenize(targetText), [targetText])
+  const totalChars = requiredChars.length
 
-  const reset = useCallback(() => {
-    setStatuses(new Array(tokens.length).fill('pending'))
-    setTypedValues(new Array(tokens.length).fill(''))
-    setCurrentIndex(0)
-    setInput('')
-    setPendingExpansion('')
-    setHintLevel(0)
-    setElapsed(0)
-    setCompleted(false)
-    setFinishedEarly(false)
-    setError('')
-    startedAtRef.current = Date.now()
-    savedRef.current = false
-    setTimeout(() => inputRef.current?.focus(), 50)
-  }, [tokens.length, project?.id, region?.start, region?.end])
+  const current = activeSegment ? progress[activeSegment.id] ?? { typed: 0, errors: 0 } : { typed: 0, errors: 0 }
+  const typedCount = Math.min(current.typed, totalChars)
+  const errorCount = current.errors
+  const typedValue = requiredChars.slice(0, typedCount)
+  const accuracy = typedCount + errorCount > 0 ? (typedCount / (typedCount + errorCount)) * 100 : 0
+  const wpm = elapsed > 0 ? Math.round((typedCount / 5 / elapsed) * 60) : 0
+  const wordIndex = Math.max(0, typedValue.split(' ').length - 1)
+  const hintToken = targetTokens[Math.min(wordIndex, Math.max(0, targetTokens.length - 1))]
 
-  useEffect(() => reset(), [reset])
-  useEffect(() => {
-    if (completed) return
-    const timer = setInterval(() => setElapsed((Date.now() - startedAtRef.current) / 1000), 1000)
-    return () => clearInterval(timer)
-  }, [completed, region?.start, region?.end])
+  const clearAdvanceTimer = useCallback(() => {
+    if (advanceTimerRef.current) {
+      clearTimeout(advanceTimerRef.current)
+      advanceTimerRef.current = null
+    }
+  }, [])
 
-  const saveResult = useCallback(async (nextStatuses: WordStatus[], early = false) => {
-    if (!project || !region || savedRef.current) return
+  const persist = useCallback(async (correctChars: number, errors: number, early = false) => {
+    if (!project || !activeSegment || savedRef.current) return
     savedRef.current = true
     setSaving(true)
-    const correct = nextStatuses.filter((status) => status === 'correct').length
     const seconds = Math.max(1, (Date.now() - startedAtRef.current) / 1000)
+    const attempts = correctChars + errors
     try {
       await window.api.recordPractice(project.id, {
-        startTime: region.start,
-        endTime: region.end,
-        accuracy: tokens.length ? (correct / tokens.length) * 100 : 0,
-        wpm: Math.round((correct / seconds) * 60),
+        startTime: activeSegment.start_time,
+        endTime: activeSegment.end_time,
+        accuracy: attempts ? (correctChars / attempts) * 100 : 0,
+        wpm: Math.round((correctChars / 5 / seconds) * 60),
       })
       setFinishedEarly(early)
     } catch (reason) {
@@ -83,20 +129,146 @@ export default function DictationArena() {
     } finally {
       setSaving(false)
     }
-  }, [project?.id, region?.start, region?.end, tokens.length])
+  }, [project?.id, activeSegment?.id, activeSegment?.start_time, activeSegment?.end_time])
 
-  const finishEarly = useCallback(() => {
+  const finishSession = useCallback((correctChars: number, errors: number, early = false) => {
     playerRef.current?.pause()
     setCompleted(true)
-    void saveResult(statuses, true)
-  }, [statuses, saveResult])
+    void persist(correctChars, errors, early)
+  }, [persist])
+
+  const finishEarly = useCallback(() => {
+    finishSession(typedCount, errorCount, true)
+  }, [finishSession, typedCount, errorCount])
 
   const showHint = useCallback(() => {
-    if (completed || currentIndex >= tokens.length) return
+    if (completed || !activeSegment) return
     setHintLevel((level) => (level + 1) % 3)
     if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
     hintTimerRef.current = setTimeout(() => setHintLevel(0), 3000)
-  }, [completed, currentIndex, tokens.length])
+  }, [completed, activeSegment])
+
+  const goToSegment = useCallback((index: number, play = true) => {
+    const segment = ordered[index]
+    if (!segment) return
+    clearAdvanceTimer()
+    setActiveIndex(index)
+    setHintLevel(0)
+    setError('')
+    setRegion({ start: segment.start_time, end: segment.end_time })
+    if (play) playerRef.current?.playRange(segment.start_time, segment.end_time)
+    setTimeout(() => {
+      const element = inputRef.current
+      if (!element) return
+      element.focus()
+      element.setSelectionRange(element.value.length, element.value.length)
+    }, 40)
+  }, [ordered, setRegion, clearAdvanceTimer])
+
+  const browseTo = (index: number) => {
+    if (completed) {
+      setCompleted(false)
+      setFinishedEarly(false)
+    }
+    goToSegment(index)
+  }
+
+  const reset = () => {
+    clearAdvanceTimer()
+    setProgress({})
+    setCompleted(false)
+    setFinishedEarly(false)
+    setElapsed(0)
+    setError('')
+    setHintLevel(0)
+    setActiveIndex(initialIndex)
+    savedRef.current = false
+    startedAtRef.current = Date.now()
+    const segment = ordered[initialIndex]
+    if (segment) setRegion({ start: segment.start_time, end: segment.end_time })
+    setTimeout(() => inputRef.current?.focus(), 50)
+  }
+
+  const handleInputChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    if (!activeSegment) return
+    const element = event.currentTarget
+    clearAdvanceTimer()
+    if (totalChars > 0 && typedCount >= totalChars) {
+      element.value = requiredChars
+      element.setSelectionRange(totalChars, totalChars)
+      return
+    }
+    const raw = element.value
+    let matched = 0
+    while (matched < raw.length && matched < totalChars && charsMatch(raw[matched], requiredChars[matched], settings.strictCase)) matched += 1
+    const rejected = raw.length > matched
+    setHintLevel(0)
+    setProgress((state) => {
+      const existing = state[activeSegment.id] ?? { typed: 0, errors: 0 }
+      return { ...state, [activeSegment.id]: { typed: matched, errors: existing.errors + (rejected ? 1 : 0) } }
+    })
+    if (rejected) {
+      // 输错不进入缓冲：闪一下并保留已正确输入的部分
+      setFlash(true)
+      setFlashCount((count) => count + 1)
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+      flashTimerRef.current = setTimeout(() => setFlash(false), 240)
+      const accepted = requiredChars.slice(0, matched)
+      element.value = accepted
+      element.setSelectionRange(accepted.length, accepted.length)
+    } else if (flash) {
+      setFlash(false)
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    }
+    if (matched >= totalChars && totalChars > 0) {
+      advanceTimerRef.current = setTimeout(() => {
+        advanceTimerRef.current = null
+        if (activeIndex < ordered.length - 1) goToSegment(activeIndex + 1)
+        else finishSession(totalChars, errorCount + (rejected ? 1 : 0))
+      }, 260)
+    }
+  }
+
+  // 进入练习时把区间对齐到当前段落，避免音频同时循环多句
+  useEffect(() => {
+    const segment = ordered[activeIndex]
+    if (!segment) return
+    if (!region || Math.abs(region.start - segment.start_time) > 0.01 || Math.abs(region.end - segment.end_time) > 0.01) {
+      setRegion({ start: segment.start_time, end: segment.end_time })
+    }
+    const timer = setTimeout(() => inputRef.current?.focus(), 80)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 在波形上拖选新区间时，练习文本跟随落点所在段落
+  useEffect(() => {
+    if (!region || !ordered.length) return
+    const index = segmentIndexAt(ordered, region.start)
+    if (index >= 0 && index !== activeIndex) setActiveIndex(index)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [region?.start, region?.end])
+
+  useEffect(() => {
+    if (completed) return
+    const timer = setInterval(() => setElapsed((Date.now() - startedAtRef.current) / 1000), 1000)
+    return () => clearInterval(timer)
+  }, [completed])
+
+  useEffect(() => {
+    setHintLevel(0)
+    setFlash(false)
+    if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+  }, [activeIndex])
+
+  useEffect(() => () => clearAdvanceTimer(), [activeIndex, clearAdvanceTimer])
+
+  useEffect(() => () => {
+    clearAdvanceTimer()
+    if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+  }, [clearAdvanceTimer])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -124,94 +296,13 @@ export default function DictationArena() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [finishEarly, showHint])
 
-  if (!project || !region) return null
-
-  const completeWith = (nextStatuses: WordStatus[]) => {
-    setCompleted(true)
-    playerRef.current?.pause()
-    void saveResult(nextStatuses)
-  }
-
-  const commitWord = () => {
-    const raw = input.trim()
-    if (!raw || currentIndex >= tokens.length || completed || composingRef.current) return
-    const target = tokens[currentIndex]
-    const attempt = pendingExpansion ? `${pendingExpansion} ${raw}` : raw
-
-    if (!pendingExpansion && !wordsEquivalent(attempt, target.clean, settings.strictCase)) {
-      const expanded = acceptedSpellings(target.clean, settings.strictCase).find((spelling) => spelling.includes(' '))
-      if (expanded && expanded.split(' ')[0] === attempt) {
-        setPendingExpansion(attempt)
-        setInput('')
-        return
-      }
-      const next = tokens[currentIndex + 1]
-      if (next && wordsEquivalent(attempt, `${target.clean} ${next.clean}`, settings.strictCase)) {
-        const nextStatuses = [...statuses]
-        const nextTyped = [...typedValues]
-        nextStatuses[currentIndex] = 'correct'
-        nextStatuses[currentIndex + 1] = 'correct'
-        nextTyped[currentIndex] = attempt
-        nextTyped[currentIndex + 1] = ''
-        setStatuses(nextStatuses)
-        setTypedValues(nextTyped)
-        setInput('')
-        setCurrentIndex(currentIndex + 2)
-        if (currentIndex + 2 >= tokens.length) completeWith(nextStatuses)
-        return
-      }
-    }
-
-    const correct = wordsEquivalent(attempt, target.clean, settings.strictCase)
-    const nextStatuses = [...statuses]
-    const nextTyped = [...typedValues]
-    nextStatuses[currentIndex] = correct ? 'correct' : 'wrong'
-    nextTyped[currentIndex] = attempt
-    setStatuses(nextStatuses)
-    setTypedValues(nextTyped)
-    setInput('')
-    setPendingExpansion('')
-    setHintLevel(0)
-    setCurrentIndex(currentIndex + 1)
-    if (currentIndex + 1 >= tokens.length) completeWith(nextStatuses)
-  }
-
-  const handleBackspace = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (input || completed) return
-    event.preventDefault()
-    if (pendingExpansion) {
-      setInput(pendingExpansion)
-      setPendingExpansion('')
-      return
-    }
-    const previous = currentIndex - 1
-    if (previous >= 0 && statuses[previous] === 'wrong') {
-      const nextStatuses = [...statuses]
-      const nextTyped = [...typedValues]
-      nextStatuses[previous] = 'pending'
-      setInput(nextTyped[previous])
-      nextTyped[previous] = ''
-      setStatuses(nextStatuses)
-      setTypedValues(nextTyped)
-      setCurrentIndex(previous)
-    }
-  }
-
-  const nextSegment = segments.find((segment) => segment.start_time >= region.end - 0.05)
-  const goNext = () => {
-    if (!nextSegment) return
-    setRegion({ start: nextSegment.start_time, end: nextSegment.end_time })
-    setTimeout(() => playerRef.current?.restart(), 80)
-  }
-
-  const fullAttempt = pendingExpansion ? `${pendingExpansion} ${input}` : input
-  const currentPrefixCorrect = currentIndex < tokens.length && isWordPrefix(fullAttempt, tokens[currentIndex].clean, settings.strictCase)
+  if (!project) return null
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#e5e8ef] bg-white px-7">
-        <div className="flex min-w-0 items-center gap-4"><button className="icon-btn -ml-2" onClick={() => setView('editor')}><ArrowLeft size={19} /></button><div className="h-7 w-px bg-[#e6e8ee]" /><div className="min-w-0"><div className="flex items-center gap-2"><h1 className="truncate text-[15px] font-bold">{project.title}</h1><span className="rounded-md bg-[#eef0ff] px-2 py-0.5 text-[10px] font-medium text-accent">专注听写</span></div><p className="mt-1 text-[11px] text-muted">{formatTime(region.start)} — {formatTime(region.end)} · {targetSegments.length} 句</p></div></div>
-        <div className="flex items-center gap-6"><Stat label="正确词" value={`${correctCount} / ${tokens.length}`} /><Stat label="正确率" value={`${Math.round(accuracy)}%`} accent /><Stat label="用时" value={formatTime(elapsed)} /></div>
+        <div className="flex min-w-0 items-center gap-4"><button className="icon-btn -ml-2" onClick={() => setView('editor')}><ArrowLeft size={19} /></button><div className="h-7 w-px bg-[#e6e8ee]" /><div className="min-w-0"><div className="flex items-center gap-2"><h1 className="truncate text-[15px] font-bold">{project.title}</h1><span className="rounded-md bg-[#eef0ff] px-2 py-0.5 text-[10px] font-medium text-accent">专注听写</span></div><p className="mt-1 text-[11px] text-muted">{activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {ordered.length} 段</p></div></div>
+        <div className="flex items-center gap-6"><Stat label="正确字符" value={`${typedCount} / ${totalChars}`} /><Stat label="正确率" value={`${Math.round(accuracy)}%`} accent /><Stat label="用时" value={formatTime(elapsed)} /></div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -220,62 +311,91 @@ export default function DictationArena() {
 
           <section className="panel relative mt-4 flex min-h-[400px] flex-col overflow-hidden" onClick={() => inputRef.current?.focus()}>
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#eef0f4] px-6">
-              <div className="flex items-center gap-2 text-xs font-semibold"><Headphones size={15} className="text-accent" />听音，并敲出你听到的内容</div>
-              <div className="flex items-center gap-2">{settings.blindMode && <span className="flex items-center gap-1 rounded-md bg-[#f0f2f7] px-2 py-1 text-[10px] text-muted"><Eye size={11} />盲听模式</span>}<span className="text-[10px] text-muted">{currentIndex} / {tokens.length} 词</span></div>
+              <div className="flex items-center gap-2 text-xs font-semibold"><Headphones size={15} className="text-accent" />听音，默写你听到的内容</div>
+              <div className="flex items-center gap-2">
+                {settings.blindMode && <span className="flex items-center gap-1 rounded-md bg-[#f0f2f7] px-2 py-1 text-[10px] text-muted"><Eye size={11} />盲听模式</span>}
+                {errorCount > 0 && <span className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-medium text-red-500">错误 {errorCount}</span>}
+                {ordered.length > 0 && <span className="text-[10px] text-muted">第 {activeIndex + 1} / {ordered.length} 段</span>}
+                <div className="flex items-center overflow-hidden rounded-lg border border-[#e2e5ed] bg-white">
+                  <button type="button" disabled={activeIndex <= 0} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex - 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="上一段"><ChevronLeft size={14} /></button>
+                  <span className="h-3 w-px bg-[#e9ebf1]" />
+                  <button type="button" disabled={activeIndex >= ordered.length - 1} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex + 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="下一段"><ChevronRight size={14} /></button>
+                </div>
+              </div>
             </div>
-            <div className="h-0.5 bg-[#f0f1f5]"><div className="h-full bg-mint transition-all duration-300" style={{ width: `${tokens.length ? (attemptedCount / tokens.length) * 100 : 0}%` }} /></div>
+            <div className="h-0.5 bg-[#f0f1f5]"><div className="h-full bg-mint transition-all duration-300" style={{ width: `${totalChars ? (typedCount / totalChars) * 100 : 0}%` }} /></div>
 
-            {tokens.length ? (
-              <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-x-1.5 gap-y-5 px-10 py-10 text-center">
-                {tokens.map((token, index) => (
-                  <WordChip
-                    key={`${index}-${token.original}`}
-                    token={token}
-                    index={index}
-                    status={statuses[index] ?? 'pending'}
-                    current={index === currentIndex && !completed}
-                    typed={typedValues[index] ?? ''}
-                    input={index === currentIndex ? input : ''}
-                    pendingExpansion={index === currentIndex ? pendingExpansion : ''}
-                    prefixCorrect={index === currentIndex ? currentPrefixCorrect : true}
-                    blind={settings.blindMode}
-                    hintLevel={index === currentIndex ? hintLevel : 0}
-                  />
-                ))}
+            {activeSegment ? (
+              <div className="relative flex flex-1 flex-col transition-colors focus-within:bg-[#fbfcff]">
+                <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-x-1.5 gap-y-3 px-10 py-10">
+                  {slotGroups.map((group, groupIndex) => (
+                    <span key={groupIndex} className="inline-flex items-center">
+                      {group.map((slot, slotIndex) => {
+                        const width = slot.char === ' ' ? 'w-[18px]' : 'w-[15px]'
+                        if (!slot.required) {
+                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] text-[#aab2c2]`}>{slot.char}</span>
+                        }
+                        if (slot.index < typedCount) {
+                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] font-semibold text-ink`}>{slot.char}</span>
+                        }
+                        if (slot.index === typedCount) {
+                          return (
+                            <span key={`${slotIndex}-${flashCount}`} className={`inline-flex h-9 ${width} items-center justify-center ${flash ? 'animate-shake' : ''}`}>
+                              <span className={`h-[22px] w-[2px] rounded-full ${focused ? 'animate-pulse bg-accent' : 'bg-[#c6cddb]'}`} />
+                            </span>
+                          )
+                        }
+                        return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center`}><span className={`block h-[2px] ${slot.char === ' ' ? 'w-[12px]' : 'w-[9px]'} rounded-full bg-[#d9dee9]`} /></span>
+                      })}
+                    </span>
+                  ))}
+                </div>
+
+                {!completed && hintLevel > 0 && hintToken && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center">
+                    <div className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-ink px-3 py-1.5 text-[10px] text-white"><Lightbulb size={11} /><span className="font-mono">{hintLevel === 1 ? `${hintToken.clean.charAt(0)}…` : hintToken.clean}</span></div>
+                  </div>
+                )}
+
+                <textarea
+                  ref={inputRef}
+                  value={completed ? requiredChars : typedValue}
+                  onChange={handleInputChange}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  onSelect={(event) => {
+                    const element = event.currentTarget
+                    const end = element.value.length
+                    if (element.selectionStart !== end || element.selectionEnd !== end) element.setSelectionRange(end, end)
+                  }}
+                  onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }}
+                  readOnly={completed}
+                  aria-label="听写输入"
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="absolute inset-0 z-10 h-full w-full cursor-text resize-none border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none"
+                />
               </div>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center p-10 text-center"><Target size={28} className="text-[#b4bac7]" /><p className="mt-4 text-sm font-semibold">当前区间没有对应字幕</p><p className="mt-2 text-xs text-muted">请返回校对页，或拖动波形重新选择包含字幕的区间</p><button className="btn-secondary mt-5" onClick={() => setView('editor')}>返回选择句子</button></div>
             )}
 
-            {completed && tokens.length > 0 && (
+            {completed && (
               <div className="absolute inset-x-5 bottom-5 z-10 flex items-center justify-between rounded-2xl border border-[#dce9e2] bg-white/95 p-4 shadow-soft backdrop-blur">
                 <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#e9f8f0] text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className="mt-1 text-xs text-muted">正确率 <span className="font-bold text-mint">{Math.round(accuracy)}%</span><span className="mx-2">·</span>{wpm} WPM{saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
-                <div className="flex gap-2"><button className="btn-secondary px-3 py-2 text-xs" onClick={(event) => { event.stopPropagation(); reset() }}><RotateCcw size={14} />再练一次</button><button className="btn-accent px-3 py-2 text-xs" disabled={!nextSegment} onClick={(event) => { event.stopPropagation(); goNext() }}>{nextSegment ? '下一句' : '已到末尾'}<ArrowRight size={14} /></button></div>
+                <div className="flex gap-2"><button className="btn-secondary px-3 py-2 text-xs" onClick={(event) => { event.stopPropagation(); reset() }}><RotateCcw size={14} />再练一次</button>{activeIndex < ordered.length - 1 && <button className="btn-accent px-3 py-2 text-xs" onClick={(event) => { event.stopPropagation(); browseTo(activeIndex + 1) }}>下一段<ArrowRight size={14} /></button>}</div>
               </div>
             )}
-
-            {!completed && tokens.length > 0 && <div className="relative mx-6 mb-5 shrink-0"><input ref={inputRef} value={input} disabled={completed} onChange={(event) => { if (!composingRef.current) setInput(event.target.value.replace(/\s/g, '')) }} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === ' ') { event.preventDefault(); commitWord() } else if (event.key === 'Backspace') handleBackspace(event) }} onCompositionStart={() => { composingRef.current = true; setImeWarning(true) }} onCompositionEnd={() => { composingRef.current = false; setInput(''); setImeWarning(true) }} className={`dictation-input w-full rounded-xl border bg-[#fafbfc] px-4 py-3 text-center font-mono text-sm tracking-wide focus:bg-white ${!currentPrefixCorrect ? 'border-red-300 text-red-500 focus:border-red-400' : 'border-[#e0e4ec] focus:border-accent'}`} placeholder={pendingExpansion ? `继续输入 “${pendingExpansion} …” 的剩余部分` : '输入当前单词，按空格确认'} autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} />{imeWarning && <button onClick={(event) => { event.stopPropagation(); setImeWarning(false) }} className="absolute -top-9 left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg bg-amber-50 px-3 py-1.5 text-[10px] text-amber-700">检测到中文输入法，请切换为英文<X size={11} /></button>}</div>}
             {error && <div className="absolute inset-x-6 top-14 rounded-lg bg-red-50 px-3 py-2 text-center text-xs text-red-600">{error}</div>}
           </section>
 
-          <footer className="mt-4 flex items-center justify-center gap-5 text-[10px] text-muted"><span className="flex items-center gap-1.5"><Keyboard size={13} />键盘即可完成练习</span><Shortcut keys="Tab" label="重播" /><Shortcut keys="Ctrl + Space" label="暂停" /><Shortcut keys="Ctrl + ← / →" label="前后 3 秒" /><Shortcut keys="Alt + H" label="提示" /><Shortcut keys="Ctrl + Enter" label="记录并结束" /></footer>
+          <footer className="mt-4 flex items-center justify-center gap-5 text-[10px] text-muted"><span className="flex items-center gap-1.5"><Keyboard size={13} />键盘即可完成练习</span><Shortcut keys="Tab" label="重播" /><Shortcut keys="Ctrl + Space" label="播放 / 暂停" /><Shortcut keys="Ctrl + ← / →" label="前后 3 秒" /><Shortcut keys="Alt + H" label="提示" /><Shortcut keys="Ctrl + Enter" label="记录并结束" /></footer>
         </div>
       </div>
     </div>
   )
-}
-
-function WordChip({ token, index, status, current, typed, input, pendingExpansion, prefixCorrect, blind, hintLevel }: { token: WordToken; index: number; status: WordStatus; current: boolean; typed: string; input: string; pendingExpansion: string; prefixCorrect: boolean; blind: boolean; hintLevel: number }) {
-  if (status === 'correct') return <span className="word-chip rounded-md bg-[#edf8f2] px-1.5 py-1 text-[18px] font-medium text-[#239468]">{token.original}</span>
-  if (status === 'wrong') return <span className="word-chip rounded-md bg-red-50 px-1.5 py-1 text-[18px] font-medium text-red-500 line-through decoration-red-300">{typed}</span>
-  if (current) return (
-    <span className="relative inline-flex flex-col items-center">
-      {hintLevel > 0 && <span className="absolute -top-7 flex items-center gap-1 whitespace-nowrap rounded-md bg-ink px-2 py-1 font-mono text-[10px] text-white"><Lightbulb size={10} />{hintLevel === 1 ? `${token.clean.charAt(0)}…` : token.clean}</span>}
-      <span key={`${index}-${prefixCorrect}`} className={`word-chip min-w-10 rounded-md border-b-2 px-1.5 py-1 font-mono text-[18px] font-semibold ${prefixCorrect ? 'border-accent bg-[#f1f3ff] text-ink' : 'animate-shake border-red-400 bg-red-50 text-red-500'}`}>{pendingExpansion && <span className="mr-1 text-muted">{pendingExpansion}</span>}{input}<span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-accent align-middle" /></span>
-    </span>
-  )
-  const width = blind ? 26 : Math.min(94, Math.max(24, token.clean.length * 9))
-  return <span className="word-chip inline-flex items-center justify-center rounded-md px-1 py-1" style={{ width }}><span className="block h-5 w-full border-b-2 border-[#d9dde6]" /></span>
 }
 
 function Stat({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {

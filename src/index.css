@@ -52,9 +52,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .wave-container { cursor: crosshair; }
 .wave-container ::part(region) { border: 1px solid rgba(81, 103, 246, .6); }
 
-.dictation-input { caret-color: #5167f6; }
-.word-chip { transition: color .12s ease, background .12s ease, transform .12s ease; }
-
 input[type='range'] { accent-color: #5167f6; }
 
 @media (prefers-reduced-motion: reduce) {

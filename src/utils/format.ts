@@ -23,3 +23,16 @@ export function formatRelativeDate(value?: string | null) {
 export function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
+
+// 支持 "12.5"（秒）与 "01:12.5"（分:秒）两种输入
+export function parseTimeInput(raw: string): number | null {
+  const text = raw.trim()
+  if (!text) return null
+  if (text.includes(':')) {
+    const parts = text.split(':').map((part) => Number(part))
+    if (parts.some((part) => !Number.isFinite(part) || part < 0)) return null
+    return parts.reduce((total, part) => total * 60 + part, 0)
+  }
+  const value = Number(text)
+  return Number.isFinite(value) && value >= 0 ? value : null
+}
