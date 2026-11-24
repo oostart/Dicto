@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Eye, Headphones, Keyboard, Lightbulb, Loader2, RotateCcw, Target } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Eye, Headphones, Keyboard, Lightbulb, Loader2, Maximize2, Minimize2, RotateCcw, Target } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
 import { tokenize } from '../utils/textMatcher'
@@ -108,6 +108,7 @@ export default function DictationArena() {
   const [finishedEarly, setFinishedEarly] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [immersive, setImmersive] = useState(false)
 
   const ordered = useMemo(() => [...segments].sort((a, b) => a.seq_index - b.seq_index), [segments])
   const [initialIndex] = useState(() => {
@@ -304,10 +305,33 @@ export default function DictationArena() {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
   }, [clearAdvanceTimer])
 
+  // 沉浸模式与 Electron 系统全屏保持同步
+  useEffect(() => {
+    window.api.setFullScreen(immersive)
+  }, [immersive])
+
+  useEffect(() => () => { window.api.setFullScreen(false) }, [])
+
+  // 切换全屏后把焦点交回输入区，切换过程不打断打字
+  useEffect(() => {
+    const timer = setTimeout(() => inputRef.current?.focus(), 80)
+    return () => clearTimeout(timer)
+  }, [immersive])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // 输入法/部分键盘下 Space 的 key 可能不是空格字符，统一用 code 判定
       const isSpace = event.code === 'Space' || event.key === ' '
+      if (event.ctrlKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setImmersive((value) => !value)
+        return
+      }
+      if (event.key === 'Escape' && immersive) {
+        event.preventDefault()
+        setImmersive(false)
+        return
+      }
       if (event.ctrlKey && isSpace) {
         event.preventDefault()
         if (!event.repeat) playerRef.current?.toggle()
@@ -332,55 +356,93 @@ export default function DictationArena() {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [finishEarly, showHint])
+  }, [finishEarly, showHint, immersive])
 
   if (!project) return null
 
+  // 槽位尺寸随模式变化，沉浸模式整体放大
+  const slot = immersive
+    ? { height: 'h-14', font: 'text-[28px]', char: 'w-[24px]', space: 'w-[16px]', caret: 'h-9 w-[3px]', dash: 'w-[14px]', spaceDash: 'w-[9px]', area: 'gap-y-4 px-14 py-12', idleDash: 'bg-white/25', caretIdle: 'bg-white/35' }
+    : { height: 'h-9', font: 'text-[19px]', char: 'w-[15px]', space: 'w-[11px]', caret: 'h-[22px] w-[2px]', dash: 'w-[9px]', spaceDash: 'w-[6px]', area: 'gap-y-3 px-10 py-10', idleDash: 'bg-[#d9dee9]', caretIdle: 'bg-[#c6cddb]' }
+
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#e5e8ef] bg-white px-7">
-        <div className="flex min-w-0 items-center gap-4"><button className="icon-btn -ml-2" onClick={() => setView('editor')}><ArrowLeft size={19} /></button><div className="h-7 w-px bg-[#e6e8ee]" /><div className="min-w-0"><div className="flex items-center gap-2"><h1 className="truncate text-[15px] font-bold">{project.title}</h1><span className="rounded-md bg-[#eef0ff] px-2 py-0.5 text-[10px] font-medium text-accent">专注听写</span></div><p className="mt-1 text-[11px] text-muted">{activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {ordered.length} 段</p></div></div>
-        <div className="flex items-center gap-6"><Stat label="正确字符" value={`${typedCount} / ${totalChars}`} /><Stat label="正确率" value={`${Math.round(accuracy)}%`} accent /><Stat label="用时" value={formatTime(elapsed)} /></div>
-      </header>
+    <div className={immersive ? 'fixed inset-0 z-50 flex h-full flex-col overflow-hidden bg-[#0b1020] text-white' : 'flex h-full flex-col'}>
+      {!immersive && (
+        <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#e5e8ef] bg-white px-7">
+          <div className="flex min-w-0 items-center gap-4"><button className="icon-btn -ml-2" onClick={() => setView('editor')}><ArrowLeft size={19} /></button><div className="h-7 w-px bg-[#e6e8ee]" /><div className="min-w-0"><div className="flex items-center gap-2"><h1 className="truncate text-[15px] font-bold">{project.title}</h1><span className="rounded-md bg-[#eef0ff] px-2 py-0.5 text-[10px] font-medium text-accent">专注听写</span></div><p className="mt-1 text-[11px] text-muted">{activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {ordered.length} 段</p></div></div>
+          <div className="flex items-center gap-6"><Stat label="正确字符" value={`${typedCount} / ${totalChars}`} /><Stat label="正确率" value={`${Math.round(accuracy)}%`} accent /><Stat label="用时" value={formatTime(elapsed)} /></div>
+        </header>
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1120px] px-6 py-5">
-          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={setRegion} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} compact collapsibleVideo loop={false} />
+      {immersive && (
+        <div className="glass-bar relative z-10 mx-6 mt-5 flex shrink-0 items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <button className="glass-btn" onClick={() => setImmersive(false)} title="退出全屏 (Esc)"><Minimize2 size={16} /></button>
+            <div className="min-w-0">
+              <h1 className="truncate text-[15px] font-bold">{project.title}</h1>
+              <p className="mt-0.5 font-mono text-[10px] text-white/60">{activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {ordered.length} 段</p>
+            </div>
+            {errorCount > 0 && <span className="rounded-md bg-red-400/20 px-2 py-1 text-[10px] font-medium text-red-200">错误 {errorCount}</span>}
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="glass-chip flex items-center gap-5 px-4 py-2">
+              <Stat label="正确字符" value={`${typedCount} / ${totalChars}`} dark />
+              <Stat label="正确率" value={`${Math.round(accuracy)}%`} accent dark />
+              <Stat label="用时" value={formatTime(elapsed)} dark />
+            </div>
+            <div className="glass-bar flex items-center overflow-hidden">
+              <button type="button" disabled={activeIndex <= 0} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex - 1) }} className="glass-btn h-8 w-8" title="上一段"><ChevronLeft size={16} /></button>
+              <span className="h-4 w-px bg-white/15" />
+              <button type="button" disabled={activeIndex >= ordered.length - 1} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex + 1) }} className="glass-btn h-8 w-8" title="下一段"><ChevronRight size={16} /></button>
+            </div>
+          </div>
+        </div>
+      )}
 
-          <section className="panel relative mt-4 flex min-h-[400px] flex-col overflow-hidden" onClick={() => inputRef.current?.focus()}>
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#eef0f4] px-6">
-              <div className="flex items-center gap-2 text-xs font-semibold"><Headphones size={15} className="text-accent" />听音，默写你听到的内容</div>
+      <div className={immersive ? 'relative flex min-h-0 flex-1 flex-col' : 'min-h-0 flex-1 overflow-y-auto'}>
+        <div className={immersive ? 'mx-auto flex min-h-0 w-full max-w-none flex-1 flex-col gap-3 px-6 pb-3 pt-4' : 'mx-auto max-w-[1120px] px-6 py-5'}>
+          <div className={immersive ? 'grid min-h-0 flex-1 grid-cols-[minmax(0,1.55fr)_minmax(380px,0.9fr)] gap-4' : 'contents'}>
+            <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={setRegion} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} compact collapsibleVideo loop={false} immersive={immersive} />
+
+            <section className={immersive ? 'glass-panel relative flex min-h-0 flex-col overflow-hidden' : 'panel relative mt-4 flex min-h-[400px] flex-col overflow-hidden'} onClick={() => inputRef.current?.focus()}>
+            <div className={`flex h-12 shrink-0 items-center justify-between px-6 ${immersive ? 'border-b border-white/10' : 'border-b border-[#eef0f4]'}`}>
+              <div className={`flex items-center gap-2 text-xs font-semibold ${immersive ? 'text-white/85' : ''}`}><Headphones size={15} className="text-accent" />听音，默写你听到的内容</div>
               <div className="flex items-center gap-2">
-                {settings.blindMode && <span className="flex items-center gap-1 rounded-md bg-[#f0f2f7] px-2 py-1 text-[10px] text-muted"><Eye size={11} />盲听模式</span>}
-                {errorCount > 0 && <span className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-medium text-red-500">错误 {errorCount}</span>}
-                {ordered.length > 0 && <span className="text-[10px] text-muted">第 {activeIndex + 1} / {ordered.length} 段</span>}
-                <div className="flex items-center overflow-hidden rounded-lg border border-[#e2e5ed] bg-white">
-                  <button type="button" disabled={activeIndex <= 0} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex - 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="上一段"><ChevronLeft size={14} /></button>
-                  <span className="h-3 w-px bg-[#e9ebf1]" />
-                  <button type="button" disabled={activeIndex >= ordered.length - 1} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex + 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="下一段"><ChevronRight size={14} /></button>
-                </div>
+                {settings.blindMode && <span className={`flex items-center gap-1 rounded-md px-2 py-1 text-[10px] ${immersive ? 'bg-white/10 text-white/60' : 'bg-[#f0f2f7] text-muted'}`}><Eye size={11} />盲听模式</span>}
+                {errorCount > 0 && !immersive && <span className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-medium text-red-500">错误 {errorCount}</span>}
+                {ordered.length > 0 && <span className={`text-[10px] ${immersive ? 'text-white/50' : 'text-muted'}`}>第 {activeIndex + 1} / {ordered.length} 段</span>}
+                {!immersive && (
+                  <div className="flex items-center overflow-hidden rounded-lg border border-[#e2e5ed] bg-white">
+                    <button type="button" disabled={activeIndex <= 0} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex - 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="上一段"><ChevronLeft size={14} /></button>
+                    <span className="h-3 w-px bg-[#e9ebf1]" />
+                    <button type="button" disabled={activeIndex >= ordered.length - 1} onClick={(event) => { event.currentTarget.blur(); browseTo(activeIndex + 1) }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="下一段"><ChevronRight size={14} /></button>
+                  </div>
+                )}
+                {!immersive && (
+                  <button type="button" onClick={(event) => { event.currentTarget.blur(); setImmersive(true) }} className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-[#f2f4f9] hover:text-ink" title="全屏练习 (Ctrl + F)"><Maximize2 size={13} /></button>
+                )}
               </div>
             </div>
-            <div className="h-0.5 bg-[#f0f1f5]"><div className="h-full bg-mint transition-all duration-300" style={{ width: `${totalChars ? (typedCount / totalChars) * 100 : 0}%` }} /></div>
+            <div className={`h-0.5 ${immersive ? 'bg-white/10' : 'bg-[#f0f1f5]'}`}><div className="h-full bg-mint transition-all duration-300" style={{ width: `${totalChars ? (typedCount / totalChars) * 100 : 0}%` }} /></div>
 
             {activeSegment ? (
-              <div className="relative flex flex-1 flex-col transition-colors focus-within:bg-[#fbfcff]">
-                <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-y-3 px-10 py-10">
+              <div className={`relative flex flex-1 flex-col transition-colors ${immersive ? '' : 'focus-within:bg-[#fbfcff]'}`}>
+                <div className={`flex flex-1 flex-wrap content-center items-center justify-center ${slot.area}`}>
                   {slotGroups.map((group, groupIndex) => (
                     <span key={groupIndex} className="inline-flex items-center">
-                      {group.map((slot, slotIndex) => {
-                        const width = slot.char === ' ' ? 'w-[11px]' : 'w-[15px]'
-                        if (slot.index < typedCount) {
-                          return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center font-mono text-[19px] font-semibold text-mint`}>{slot.char}</span>
+                      {group.map((item, slotIndex) => {
+                        const width = item.char === ' ' ? slot.space : slot.char
+                        if (item.index < typedCount) {
+                          return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center font-mono ${slot.font} font-semibold text-mint`}>{item.char}</span>
                         }
-                        if (slot.index === typedCount) {
+                        if (item.index === typedCount) {
                           return (
-                            <span key={`${slotIndex}-${flashCount}`} className={`inline-flex h-9 ${width} items-center justify-center ${flash ? 'animate-shake' : ''}`}>
-                              <span className={`h-[22px] w-[2px] rounded-full ${focused ? 'animate-pulse bg-accent' : 'bg-[#c6cddb]'}`} />
+                            <span key={`${slotIndex}-${flashCount}`} className={`inline-flex ${slot.height} ${width} items-center justify-center ${flash ? 'animate-shake' : ''}`}>
+                              <span className={`${slot.caret} rounded-full ${focused ? 'animate-pulse bg-accent' : slot.caretIdle}`} />
                             </span>
                           )
                         }
-                        return <span key={slotIndex} className={`inline-flex h-9 ${width} items-center justify-center`}><span className={`block h-[2px] ${slot.char === ' ' ? 'w-[6px]' : 'w-[9px]'} rounded-full bg-[#d9dee9]`} /></span>
+                        return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center`}><span className={`block h-[2px] ${item.char === ' ' ? slot.spaceDash : slot.dash} rounded-full ${slot.idleDash}`} /></span>
                       })}
                     </span>
                   ))}
@@ -388,7 +450,7 @@ export default function DictationArena() {
 
                 {!completed && hintLevel > 0 && hintToken && (
                   <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center">
-                    <div className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-ink px-3 py-1.5 text-[10px] text-white"><Lightbulb size={11} /><span className="font-mono">{hintLevel === 1 ? `${hintToken.clean.charAt(0)}…` : hintToken.clean}</span></div>
+                    <div className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] ${immersive ? 'border border-white/15 bg-white/10 text-white backdrop-blur' : 'bg-ink text-white'}`}><Lightbulb size={11} /><span className="font-mono">{hintLevel === 1 ? `${hintToken.clean.charAt(0)}…` : hintToken.clean}</span></div>
                   </div>
                 )}
 
@@ -418,29 +480,35 @@ export default function DictationArena() {
                 />
               </div>
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center"><Target size={28} className="text-[#b4bac7]" /><p className="mt-4 text-sm font-semibold">当前区间没有对应字幕</p><p className="mt-2 text-xs text-muted">请返回校对页，或拖动波形重新选择包含字幕的区间</p><button className="btn-secondary mt-5" onClick={() => setView('editor')}>返回选择句子</button></div>
+              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center"><Target size={28} className={immersive ? 'text-white/40' : 'text-[#b4bac7]'} /><p className="mt-4 text-sm font-semibold">当前区间没有对应字幕</p><p className={`mt-2 text-xs ${immersive ? 'text-white/55' : 'text-muted'}`}>请返回校对页，或拖动波形重新选择包含字幕的区间</p><button className={immersive ? 'mt-5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/20' : 'btn-secondary mt-5'} onClick={() => setView('editor')}>返回选择句子</button></div>
             )}
 
             {completed && (
-              <div className="absolute inset-x-5 bottom-5 z-10 flex items-center justify-between rounded-2xl border border-[#dce9e2] bg-white/95 p-4 shadow-soft backdrop-blur">
-                <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#e9f8f0] text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className="mt-1 text-xs text-muted">正确率 <span className="font-bold text-mint">{Math.round(accuracy)}%</span><span className="mx-2">·</span>{wpm} WPM{saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
-                <div className="flex gap-2"><button className="btn-secondary px-3 py-2 text-xs" onClick={(event) => { event.stopPropagation(); reset() }}><RotateCcw size={14} />再练一次</button>{activeIndex < ordered.length - 1 && <button className="btn-accent px-3 py-2 text-xs" onClick={(event) => { event.stopPropagation(); browseTo(activeIndex + 1) }}>下一段<ArrowRight size={14} /></button>}</div>
+              <div className={immersive
+                ? 'glass-panel absolute inset-x-6 bottom-6 z-10 flex items-center justify-between p-5'
+                : 'absolute inset-x-5 bottom-5 z-10 flex items-center justify-between rounded-2xl border border-[#dce9e2] bg-white/95 p-4 shadow-soft backdrop-blur'}>
+                <div className="flex items-center gap-3"><div className={`flex h-11 w-11 items-center justify-center rounded-full ${immersive ? 'bg-white/10' : 'bg-[#e9f8f0]'} text-mint`}><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className={`mt-1 text-xs ${immersive ? 'text-white/60' : 'text-muted'}`}>正确率 <span className="font-bold text-mint">{Math.round(accuracy)}%</span><span className="mx-2">·</span>{wpm} WPM{saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
+                <div className="flex gap-2">
+                  <button className={immersive ? 'inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20' : 'btn-secondary px-3 py-2 text-xs'} onClick={(event) => { event.stopPropagation(); reset() }}><RotateCcw size={14} />再练一次</button>
+                  {activeIndex < ordered.length - 1 && <button className={immersive ? 'inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0b1020] transition hover:bg-white/85' : 'btn-accent px-3 py-2 text-xs'} onClick={(event) => { event.stopPropagation(); browseTo(activeIndex + 1) }}>下一段<ArrowRight size={14} /></button>}
+                </div>
               </div>
             )}
-            {error && <div className="absolute inset-x-6 top-14 rounded-lg bg-red-50 px-3 py-2 text-center text-xs text-red-600">{error}</div>}
-          </section>
+            {error && <div className={`absolute inset-x-6 top-14 rounded-lg px-3 py-2 text-center text-xs ${immersive ? 'bg-red-400/20 text-red-100' : 'bg-red-50 text-red-600'}`}>{error}</div>}
+            </section>
+          </div>
 
-          <footer className="mt-4 flex items-center justify-center gap-5 text-[10px] text-muted"><span className="flex items-center gap-1.5"><Keyboard size={13} />键盘即可完成练习</span><Shortcut keys="Tab" label="重播" /><Shortcut keys="Ctrl + Space" label="播放 / 暂停" /><Shortcut keys="Ctrl + ← / →" label="前后 3 秒" /><Shortcut keys="Alt + H" label="提示" /><Shortcut keys="Ctrl + Enter" label="记录并结束" /></footer>
+          <footer className={`flex shrink-0 items-center justify-center gap-5 text-[10px] ${immersive ? 'text-white/50' : 'mt-4 text-muted'}`}><span className="flex items-center gap-1.5"><Keyboard size={13} />键盘即可完成练习</span><Shortcut keys="Tab" label="重播" dark={immersive} /><Shortcut keys="Ctrl + Space" label="播放 / 暂停" dark={immersive} /><Shortcut keys="Ctrl + ← / →" label="前后 3 秒" dark={immersive} /><Shortcut keys="Alt + H" label="提示" dark={immersive} /><Shortcut keys="Ctrl + Enter" label="记录并结束" dark={immersive} /><Shortcut keys={immersive ? 'Esc' : 'Ctrl + F'} label={immersive ? '退出全屏' : '全屏练习'} dark={immersive} /></footer>
         </div>
       </div>
     </div>
   )
 }
 
-function Stat({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
-  return <div className="text-right"><p className="text-[9px] uppercase tracking-wider text-muted">{label}</p><p className={`mt-1 font-mono text-sm font-bold ${accent ? 'text-mint' : 'text-ink'}`}>{value}</p></div>
+function Stat({ label, value, accent = false, dark = false }: { label: string; value: string; accent?: boolean; dark?: boolean }) {
+  return <div className="text-right"><p className={`text-[9px] uppercase tracking-wider ${dark ? 'text-white/50' : 'text-muted'}`}>{label}</p><p className={`mt-1 font-mono text-sm font-bold ${accent ? 'text-mint' : dark ? 'text-white' : 'text-ink'}`}>{value}</p></div>
 }
 
-function Shortcut({ keys, label }: { keys: string; label: string }) {
-  return <span className="flex items-center gap-1.5"><kbd className="rounded border border-[#dfe2e9] bg-white px-1.5 py-1 font-sans text-[9px] text-[#626c80] shadow-sm">{keys}</kbd>{label}</span>
+function Shortcut({ keys, label, dark = false }: { keys: string; label: string; dark?: boolean }) {
+  return <span className="flex items-center gap-1.5"><kbd className={`rounded border px-1.5 py-1 font-sans text-[9px] shadow-sm ${dark ? 'border-white/20 bg-white/10 text-white/70' : 'border-[#dfe2e9] bg-white text-[#626c80]'}`}>{keys}</kbd>{label}</span>
 }

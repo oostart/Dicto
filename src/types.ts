@@ -90,4 +90,5 @@ export interface DesktopApi {
   minimizeWindow: () => void
   maximizeWindow: () => void
   closeWindow: () => void
+  setFullScreen: (on: boolean) => void
 }

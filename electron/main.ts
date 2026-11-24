@@ -1,8 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
+import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { pathToFileURL } from 'node:url'
 import {
   createProject,
   deleteProject,
@@ -64,6 +64,24 @@ function decorateProject(project: Project): Project {
 
 function toMediaUrl(filePath: string) {
   return `local-media://play/${encodeURIComponent(filePath)}`
+}
+
+const mediaMimeTypes: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
+}
+
+function mediaMimeType(filePath: string) {
+  return mediaMimeTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream'
 }
 
 async function selectMedia() {
@@ -169,6 +187,10 @@ function registerIpcHandlers() {
     else mainWindow?.maximize()
   })
   ipcMain.on('window:close', () => mainWindow?.close())
+  ipcMain.on('window:set-fullscreen', (_event, on: boolean) => {
+    if (!mainWindow) return
+    if (mainWindow.isFullScreen() !== Boolean(on)) mainWindow.setFullScreen(Boolean(on))
+  })
 }
 
 function createWindow() {
@@ -208,11 +230,27 @@ app.whenReady().then(() => {
   if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
   initDatabase(dataDir)
 
-  protocol.handle('local-media', (request) => {
+  protocol.handle('local-media', async (request) => {
     const encodedPath = new URL(request.url).pathname.slice(1)
     const filePath = decodeURIComponent(encodedPath)
     if (!fs.existsSync(filePath)) return new Response('Media not found', { status: 404 })
-    return net.fetch(pathToFileURL(filePath).toString())
+    const size = (await fs.promises.stat(filePath)).size
+    const headers = { 'Content-Type': mediaMimeType(filePath), 'Accept-Ranges': 'bytes' }
+    // 支持 Range 请求，视频才能拖动进度/按区间起点起播
+    const range = request.headers.get('range')
+    const match = range ? /bytes=(\d*)-(\d*)/.exec(range) : null
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0
+      const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
+      if (start > end) return new Response('Range not satisfiable', { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
+      const stream = Readable.toWeb(fs.createReadStream(filePath, { start, end })) as unknown as ReadableStream
+      return new Response(stream, {
+        status: 206,
+        headers: { ...headers, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${size}` },
+      })
+    }
+    const stream = Readable.toWeb(fs.createReadStream(filePath)) as unknown as ReadableStream
+    return new Response(stream, { status: 200, headers: { ...headers, 'Content-Length': String(size) } })
   })
 
   Menu.setApplicationMenu(null)

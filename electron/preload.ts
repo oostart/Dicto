@@ -26,6 +26,7 @@ const api = {
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   closeWindow: () => ipcRenderer.send('window:close'),
+  setFullScreen: (on: boolean) => ipcRenderer.send('window:set-fullscreen', on),
 }
 
 contextBridge.exposeInMainWorld('api', api)

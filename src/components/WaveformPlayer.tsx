@@ -24,9 +24,11 @@ interface Props {
   collapsibleVideo?: boolean
   /** 播放到区间末尾后是否自动回播，练习页关闭该行为 */
   loop?: boolean
+  /** 沉浸模式：清晰视频主画面，播放器改为玻璃卡片 */
+  immersive?: boolean
 }
 
-const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer({ project, region, onRegionChange, playbackRate, onPlaybackRateChange, compact = false, collapsibleVideo = false, loop = true }, ref) {
+const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer({ project, region, onRegionChange, playbackRate, onPlaybackRateChange, compact = false, collapsibleVideo = false, loop = true, immersive = false }, ref) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLVideoElement>(null)
   const wavesurferRef = useRef<WaveSurfer | null>(null)
@@ -46,7 +48,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(project.duration)
-  const [videoVisible, setVideoVisible] = useState(!collapsibleVideo)
+  const [videoVisible, setVideoVisible] = useState(true)
   const [useOriginal, setUseOriginal] = useState(Boolean(project.source_url))
   const [mediaWarning, setMediaWarning] = useState('')
   const [loadError, setLoadError] = useState('')
@@ -54,9 +56,12 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   regionRef.current = region
   onRegionChangeRef.current = onRegionChange
   const isVisualMedia = /\.(mp4|mkv|mov)$/i.test(project.source_path)
+  const canShowVideo = isVisualMedia && useOriginal && Boolean(project.source_url)
+  // 有视频时直接由视频提供画面与声音，避免双媒体元素被 Chromium 省电策略暂停
+  const mediaUrl = canShowVideo && project.source_url ? project.source_url : project.audio_url
 
   useEffect(() => {
-    if (!containerRef.current || !mediaRef.current || !project.audio_url) return
+    if (!containerRef.current || !mediaRef.current || !mediaUrl) return
     setReady(false)
     setLoadError('')
     const regions = RegionsPlugin.create()
@@ -64,7 +69,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     const wavesurfer = WaveSurfer.create({
       container: containerRef.current,
       media: mediaRef.current,
-      url: project.audio_url,
+      url: mediaUrl,
       height: compact ? 72 : 104,
       waveColor: '#d9deeb',
       progressColor: '#7183ef',
@@ -123,7 +128,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       wavesurferRef.current = null
       regionsRef.current = null
     }
-  }, [project.id, project.audio_url, useOriginal])
+  }, [project.id, mediaUrl, useOriginal])
 
   useEffect(() => {
     const regions = regionsRef.current
@@ -227,39 +232,59 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-[#e5e8ef] bg-white">
-      <div className={`flex items-center justify-between border-b border-[#eef0f4] ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}>
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#5e687e]">{isVisualMedia && useOriginal ? <Film size={15} /> : <AudioLines size={15} />}<span>{isVisualMedia && useOriginal ? '视频与波形' : '音频波形'}</span>{region && <span className="ml-2 rounded-md bg-[#f0f2ff] px-2 py-1 font-mono text-[10px] font-medium text-accent">{formatTime(region.start, true)} — {formatTime(region.end, true)}</span>}</div>
-        <div className="flex items-center gap-3 text-[10px] text-muted"><span className="hidden sm:inline">在波形上拖拽可重选练习区间</span>{collapsibleVideo && isVisualMedia && useOriginal && <button className="flex items-center gap-1 hover:text-ink" onClick={() => setVideoVisible(!videoVisible)}>{videoVisible ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{videoVisible ? '收起视频' : '展开视频'}</button>}</div>
+    <section className={immersive ? 'flex min-h-0 flex-1 flex-col gap-3' : 'overflow-hidden rounded-2xl border border-[#e5e8ef] bg-white'}>
+      <div className={immersive ? 'hidden' : `flex items-center justify-between border-b border-[#eef0f4] ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}>
+        <div className={`flex items-center gap-2 text-xs font-semibold ${immersive ? 'text-white/80' : 'text-[#5e687e]'}`}>{canShowVideo ? <Film size={15} /> : <AudioLines size={15} />}<span>{canShowVideo ? '视频与波形' : '音频波形'}</span>{region && <span className={`ml-2 rounded-md px-2 py-1 font-mono text-[10px] font-medium ${immersive ? 'bg-white/10 text-white/85' : 'bg-[#f0f2ff] text-accent'}`}>{formatTime(region.start, true)} — {formatTime(region.end, true)}</span>}</div>
+        {!immersive && <div className="flex items-center gap-3 text-[10px] text-muted"><span className="hidden sm:inline">在波形上拖拽可重选练习区间</span>{collapsibleVideo && canShowVideo && <button className="flex items-center gap-1 hover:text-ink" onClick={() => setVideoVisible(!videoVisible)}>{videoVisible ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{videoVisible ? '收起视频' : '展开视频'}</button>}</div>}
       </div>
 
-      {project.source_exists === false && <div className="flex items-center justify-between gap-3 bg-amber-50 px-5 py-2.5 text-xs text-amber-800"><span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span><button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button></div>}
-      {mediaWarning && <div className="bg-amber-50 px-5 py-2 text-xs text-amber-800">{mediaWarning}</div>}
+      {project.source_exists === false && <div className={`flex items-center justify-between gap-3 px-5 py-2.5 text-xs ${immersive ? 'text-white/70' : 'bg-amber-50 text-amber-800'}`}><span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span><button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button></div>}
+      {mediaWarning && <div className={`px-5 py-2 text-xs ${immersive ? 'text-amber-200/80' : 'bg-amber-50 text-amber-800'}`}>{mediaWarning}</div>}
 
-      {isVisualMedia && useOriginal && videoVisible ? (
-        <div className={`flex items-center justify-center bg-[#111728] ${compact ? 'max-h-48' : 'max-h-60'}`}>
-          <video ref={mediaRef} src={project.source_url} className={`w-auto max-w-full object-contain ${compact ? 'h-44' : 'h-56'}`} onError={() => { setUseOriginal(false); setMediaWarning('视频无法解码，已自动使用抽离后的音频继续练习') }} />
+      {/* 单一媒体元素：视频项目直接播放原视频的声画，音频项目使用抽离后的 wav */}
+      {canShowVideo ? (
+        <div className={immersive
+          ? 'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black/60'
+          : `flex items-center justify-center bg-[#111728] ${videoVisible ? '' : 'hidden'} ${compact ? 'max-h-48' : 'max-h-60'}`}>
+          <video
+            ref={mediaRef}
+            src={mediaUrl}
+            playsInline
+            preload="auto"
+            className={immersive
+              ? 'h-full w-full object-contain'
+              : `w-auto max-w-full object-contain ${compact ? 'h-44' : 'h-56'}`}
+            onError={() => { setUseOriginal(false); setMediaWarning('视频无法解码，已自动使用抽离后的音频继续练习') }}
+          />
         </div>
       ) : (
-        <video ref={mediaRef} src={useOriginal ? project.source_url : project.audio_url} className="hidden" onError={() => { if (useOriginal) { setUseOriginal(false); setMediaWarning('原媒体无法播放，已自动使用缓存音频') } }} />
+        <video ref={mediaRef} src={mediaUrl} className="hidden" onError={() => { if (useOriginal) { setUseOriginal(false); setMediaWarning('原媒体无法播放，已自动使用缓存音频') } }} />
+      )}
+      {immersive && !canShowVideo && (
+        <div className="glass-panel relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_20%_10%,rgba(81,103,246,0.28),transparent_70%),radial-gradient(50%_45%_at_85%_85%,rgba(36,180,126,0.22),transparent_70%)]" />
+          <div className="relative flex flex-col items-center text-white/60"><AudioLines size={38} /><p className="mt-3 text-sm">音频练习 · 跟随音轨听写</p></div>
+        </div>
       )}
 
-      <div className={`relative wave-container ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
-        <div ref={containerRef} className="w-full" />
-        {!ready && !loadError && <div className="absolute inset-0 flex items-center justify-center bg-white/75 text-xs text-muted"><Loader2 size={17} className="mr-2 animate-spin text-accent" />正在绘制音频波形…</div>}
-        {loadError && <div className="absolute inset-0 flex items-center justify-center bg-white/90 px-6 text-center text-xs text-red-600">{loadError}</div>}
-      </div>
-
-      <div className={`flex items-center justify-between border-t border-[#eef0f4] ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
-        <div className="flex items-center gap-1">
-          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title="从区间起点重播 (Tab)"><RotateCcw size={16} /></button>
-          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title="快退 3 秒 (Ctrl + ←)"><SkipBack size={17} /></button>
-          <button onClick={(event) => { event.currentTarget.blur(); toggle() }} disabled={!ready} className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition hover:bg-accent disabled:opacity-40" title="播放 / 暂停 (Ctrl + Space)">{playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}</button>
-          <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
-          <div className="ml-3 font-mono text-[11px] tabular-nums text-muted"><span className="text-ink">{formatTime(currentTime, true)}</span><span className="mx-1.5 text-[#c5cad4]">/</span>{formatTime(duration, true)}</div>
+      <div className={immersive ? 'glass-panel relative shrink-0 overflow-hidden' : ''}>
+        <div className={`relative wave-container ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
+          <div ref={containerRef} className="w-full" />
+          {!ready && !loadError && <div className={`absolute inset-0 flex items-center justify-center text-xs ${immersive ? 'bg-[#0b1020]/70 text-white/70' : 'bg-white/75 text-muted'}`}><Loader2 size={17} className="mr-2 animate-spin text-accent" />正在绘制音频波形…</div>}
+          {loadError && <div className={`absolute inset-0 flex items-center justify-center px-6 text-center text-xs ${immersive ? 'bg-[#0b1020]/85 text-red-300' : 'bg-white/90 text-red-600'}`}>{loadError}</div>}
         </div>
-        <div className="flex items-center rounded-lg bg-[#f2f3f7] p-1">
-          {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? 'bg-white text-accent shadow-sm' : 'text-muted hover:text-ink'}`}>{rate}x</button>)}
+
+        <div className={`flex items-center justify-between ${immersive ? 'border-t border-white/10 px-3 py-2' : `border-t border-[#eef0f4] ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}`}>
+          <div className="flex items-center gap-1">
+            <button className={immersive ? 'glass-btn' : 'icon-btn'} onClick={(event) => { event.currentTarget.blur(); restart() }} title="从区间起点重播 (Tab)"><RotateCcw size={16} /></button>
+            <button className={immersive ? 'glass-btn' : 'icon-btn'} onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title="快退 3 秒 (Ctrl + ←)"><SkipBack size={17} /></button>
+            <button onClick={(event) => { event.currentTarget.blur(); toggle() }} disabled={!ready} className={`mx-1 flex h-9 w-9 items-center justify-center rounded-full transition disabled:opacity-40 ${immersive ? 'bg-white text-[#0b1020] hover:bg-white/80' : 'bg-ink text-white hover:bg-accent'}`} title="播放 / 暂停 (Ctrl + Space)">{playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}</button>
+            <button className={immersive ? 'glass-btn' : 'icon-btn'} onClick={(event) => { event.currentTarget.blur(); seek(3) }} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
+            <div className={`ml-3 font-mono text-[11px] tabular-nums ${immersive ? 'text-white/50' : 'text-muted'}`}><span className={immersive ? 'text-white' : 'text-ink'}>{formatTime(currentTime, true)}</span><span className="mx-1.5 text-[#c5cad4]">/</span>{formatTime(duration, true)}</div>
+          </div>
+          <div className={`flex items-center rounded-lg p-1 ${immersive ? 'bg-white/10' : 'bg-[#f2f3f7]'}`}>
+            {[0.5, 0.75, 1, 1.25].map((rate) => <button key={rate} onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }} className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${playbackRate === rate ? (immersive ? 'bg-white text-[#0b1020] shadow-sm' : 'bg-white text-accent shadow-sm') : (immersive ? 'text-white/60 hover:text-white' : 'text-muted hover:text-ink')}`}>{rate}x</button>)}
+          </div>
         </div>
       </div>
     </section>

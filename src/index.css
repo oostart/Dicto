@@ -44,6 +44,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .eyebrow {
     @apply text-[11px] font-bold uppercase tracking-[0.16em] text-muted;
   }
+  .glass-panel {
+    @apply rounded-3xl border border-white/15 bg-white/[0.08] shadow-[0_24px_80px_rgba(2,6,23,0.45)] backdrop-blur-2xl;
+  }
+  .glass-bar {
+    @apply rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur-xl;
+  }
+  .glass-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-white/70 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30;
+  }
+  .glass-chip {
+    @apply rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 backdrop-blur-xl;
+  }
 }
 
 .title-bar-drag { -webkit-app-region: drag; }
