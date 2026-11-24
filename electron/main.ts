@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { Readable } from 'node:stream'
@@ -19,9 +19,10 @@ import {
   updateSourcePath,
 } from './db'
 import { extractAudio } from './media'
+import { buildPackPreview, exportPack, importPack, safeFileName } from './pack'
 import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
-import type { AppSettings, ImportProgress, PracticeResult, Project } from '../src/types'
+import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project } from '../src/types'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'local-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -138,6 +139,63 @@ function registerIpcHandlers() {
       strictCase: Boolean(settings.strictCase),
     }
     fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
+  })
+
+  ipcMain.handle('pack:export', async (event, projectId: string) => {
+    const project = getProject(projectId)
+    if (!project) throw new Error('项目不存在或已被删除')
+    const audioPath = path.join(dataDir, project.audio_path)
+    if (!fs.existsSync(audioPath)) throw new Error('项目缓存音频缺失，无法导出')
+    const hasSource = Boolean(project.source_path) && fs.existsSync(project.source_path)
+    const sourceKind: 'video' | 'audio' = /\.(mp4|mkv|mov|m4v|webm)$/i.test(project.source_path) ? 'video' : 'audio'
+    const defaultPath = path.join(app.getPath('downloads'), `${safeFileName(project.title) || '分享包'}.lwpack`)
+    const options = { title: '导出分享包', defaultPath, filters: [{ name: '声写分享包', extensions: ['lwpack'] }] }
+    const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return { canceled: true }
+
+    const send = (progress: number, message: string) => {
+      if (!event.sender.isDestroyed()) {
+        const payload: PackProgress = { stage: progress >= 100 ? 'save' : 'write', progress, message }
+        event.sender.send('pack:progress', payload)
+      }
+    }
+    send(0, '正在写入分享包…')
+    await exportPack(result.filePath, {
+      project,
+      segments: listSegments(projectId),
+      source: hasSource ? { path: project.source_path, fileName: path.basename(project.source_path), kind: sourceKind } : null,
+      audio: { path: audioPath, size: fs.statSync(audioPath).size },
+    }, send)
+    return { canceled: false, path: result.filePath }
+  })
+
+  ipcMain.handle('pack:pick', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '打开分享包',
+      properties: ['openFile'],
+      filters: [{ name: '声写分享包', extensions: ['lwpack'] }],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return buildPackPreview(result.filePaths[0], listProjects().map((project) => project.title))
+  })
+
+  ipcMain.handle('pack:preview', (_event, packPath: string) =>
+    buildPackPreview(packPath, listProjects().map((project) => project.title)))
+
+  ipcMain.handle('pack:import', async (event, packPath: string) => {
+    if (!fs.existsSync(packPath)) throw new Error('分享包不存在或已被移动')
+    const id = await importPack(packPath, dataDir, (progress, message) => {
+      if (!event.sender.isDestroyed()) {
+        const payload: PackProgress = { stage: progress >= 100 ? 'save' : 'copy', progress, message }
+        event.sender.send('pack:progress', payload)
+      }
+    })
+    return { id }
+  })
+
+  ipcMain.handle('pack:reveal', (_event, packPath: string) => {
+    shell.showItemInFolder(packPath)
   })
 
   ipcMain.handle('project:import', async (event, sourcePath: string, title: string) => {

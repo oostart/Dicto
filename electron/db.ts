@@ -80,10 +80,10 @@ export function listSegments(projectId: string): Segment[] {
   return db.prepare('SELECT * FROM segments WHERE project_id = ? ORDER BY seq_index').all(projectId) as Segment[]
 }
 
-export function insertSegments(projectId: string, segments: Array<Pick<Segment, 'start_time' | 'end_time' | 'text'>>) {
-  const insert = db.prepare('INSERT INTO segments (project_id, seq_index, start_time, end_time, text) VALUES (?, ?, ?, ?, ?)')
+export function insertSegments(projectId: string, segments: Array<Pick<Segment, 'start_time' | 'end_time' | 'text'> & { is_edited?: number }>) {
+  const insert = db.prepare('INSERT INTO segments (project_id, seq_index, start_time, end_time, text, is_edited) VALUES (?, ?, ?, ?, ?, ?)')
   db.transaction((items: typeof segments) => {
-    items.forEach((segment, index) => insert.run(projectId, index, segment.start_time, segment.end_time, segment.text))
+    items.forEach((segment, index) => insert.run(projectId, index, segment.start_time, segment.end_time, segment.text, segment.is_edited ?? 0))
   })(segments)
 }
 

@@ -56,6 +56,67 @@ export interface PracticeResult {
   wpm: number
 }
 
+export interface PackSegment {
+  start: number
+  end: number
+  text: string
+  edited: boolean
+}
+
+export interface PackMediaInfo {
+  kind: 'video' | 'audio'
+  file_name: string
+  size: number
+}
+
+export interface PackEntry {
+  name: 'media' | 'audio'
+  size: number
+}
+
+export interface PackManifest {
+  format: 'listenwrite.pack'
+  version: 1
+  app_version: string
+  exported_at: string
+  project: {
+    title: string
+    duration: number
+    region: Region
+  }
+  media: PackMediaInfo | null
+  audio: { size: number }
+  segments: PackSegment[]
+  entries: PackEntry[]
+}
+
+export interface PackPreview {
+  path: string
+  title: string
+  duration: number
+  segment_count: number
+  has_media: boolean
+  media_kind: 'video' | 'audio' | null
+  media_file_name: string | null
+  media_size: number
+  audio_size: number
+  exported_at: string
+  duplicate_title: boolean
+}
+
+export type PackStage = 'write' | 'copy' | 'save'
+
+export interface PackProgress {
+  stage: PackStage
+  progress: number
+  message: string
+}
+
+export interface PackExportResult {
+  canceled: boolean
+  path?: string
+}
+
 export type ImportStage = 'extract' | 'transcribe' | 'save'
 
 export interface ImportProgress {
@@ -86,6 +147,12 @@ export interface DesktopApi {
   recordPractice: (projectId: string, result: PracticeResult) => Promise<void>
   getSettings: () => Promise<AppSettings>
   saveSettings: (settings: AppSettings) => Promise<void>
+  exportPack: (projectId: string) => Promise<PackExportResult>
+  pickPack: () => Promise<PackPreview | null>
+  previewPack: (packPath: string) => Promise<PackPreview>
+  importPack: (packPath: string) => Promise<{ id: string }>
+  revealPack: (packPath: string) => Promise<void>
+  onPackProgress: (callback: (progress: PackProgress) => void) => () => void
   getFilePath: (file: File) => string
   minimizeWindow: () => void
   maximizeWindow: () => void

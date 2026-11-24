@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppSettings, ImportProgress, PracticeResult } from '../src/types'
+import type { AppSettings, ImportProgress, PackProgress, PracticeResult } from '../src/types'
 
 const api = {
   selectMedia: () => ipcRenderer.invoke('dialog:select-media'),
@@ -22,6 +22,16 @@ const api = {
   recordPractice: (projectId: string, result: PracticeResult) => ipcRenderer.invoke('practice:record', projectId, result),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),
+  exportPack: (projectId: string) => ipcRenderer.invoke('pack:export', projectId),
+  pickPack: () => ipcRenderer.invoke('pack:pick'),
+  previewPack: (packPath: string) => ipcRenderer.invoke('pack:preview', packPath),
+  importPack: (packPath: string) => ipcRenderer.invoke('pack:import', packPath),
+  revealPack: (packPath: string) => ipcRenderer.invoke('pack:reveal', packPath),
+  onPackProgress: (callback: (progress: PackProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: PackProgress) => callback(progress)
+    ipcRenderer.on('pack:progress', listener)
+    return () => ipcRenderer.removeListener('pack:progress', listener)
+  },
   getFilePath: (file: File) => webUtils.getPathForFile(file),
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),

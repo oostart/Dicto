@@ -238,7 +238,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
         {!immersive && <div className="flex items-center gap-3 text-[10px] text-muted"><span className="hidden sm:inline">在波形上拖拽可重选练习区间</span>{collapsibleVideo && canShowVideo && <button className="flex items-center gap-1 hover:text-ink" onClick={() => setVideoVisible(!videoVisible)}>{videoVisible ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{videoVisible ? '收起视频' : '展开视频'}</button>}</div>}
       </div>
 
-      {project.source_exists === false && <div className={`flex items-center justify-between gap-3 px-5 py-2.5 text-xs ${immersive ? 'text-white/70' : 'bg-amber-50 text-amber-800'}`}><span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span><button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button></div>}
+      {project.source_path && project.source_exists === false && <div className={`flex items-center justify-between gap-3 px-5 py-2.5 text-xs ${immersive ? 'text-white/70' : 'bg-amber-50 text-amber-800'}`}><span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span><button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button></div>}
       {mediaWarning && <div className={`px-5 py-2 text-xs ${immersive ? 'text-amber-200/80' : 'bg-amber-50 text-amber-800'}`}>{mediaWarning}</div>}
 
       {/* 单一媒体元素：视频项目直接播放原视频的声画，音频项目使用抽离后的 wav */}
