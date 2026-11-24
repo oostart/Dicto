@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color: #17233c;
+  background: #f5f6f8;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; margin: 0; }
+body { overflow: hidden; user-select: none; }
+button, input, textarea, select { font: inherit; }
+button { -webkit-app-region: no-drag; }
+input, textarea { user-select: text; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid rgba(81, 103, 246, .5);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d9dde6; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: #bdc3d0; }
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#253453] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-accent {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(81,103,246,.22)] transition hover:bg-[#4359e5] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-[#e3e6ec] bg-white px-4 py-2.5 text-sm font-medium text-ink transition hover:border-[#cdd2dc] hover:bg-[#fafbfc] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .icon-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-[#eef0f5] hover:text-ink disabled:opacity-40;
+  }
+  .panel {
+    @apply rounded-2xl border border-[#e8eaf0] bg-white shadow-card;
+  }
+  .eyebrow {
+    @apply text-[11px] font-bold uppercase tracking-[0.16em] text-muted;
+  }
+}
+
+.title-bar-drag { -webkit-app-region: drag; }
+.title-bar-no-drag { -webkit-app-region: no-drag; }
+
+.wave-container { cursor: crosshair; }
+.wave-container ::part(region) { border: 1px solid rgba(81, 103, 246, .6); }
+
+.dictation-input { caret-color: #5167f6; }
+.word-chip { transition: color .12s ease, background .12s ease, transform .12s ease; }
+
+input[type='range'] { accent-color: #5167f6; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

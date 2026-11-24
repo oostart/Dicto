@@ -1,0 +1,230 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import path from 'node:path'
+import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
+import {
+  createProject,
+  deleteProject,
+  getProject,
+  initDatabase,
+  insertSegments,
+  listProjects,
+  listSegments,
+  mergeSegment,
+  recordPractice,
+  saveRegion,
+  splitSegment,
+  updateSegment,
+  updateSourcePath,
+} from './db'
+import { extractAudio } from './media'
+import { transcribeAudio } from './whisper'
+import { stopLocalWhisper } from './localWhisper'
+import type { AppSettings, ImportProgress, PracticeResult, Project } from '../src/types'
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'local-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+])
+
+const isDev = !!process.env.ELECTRON_RENDERER_URL
+let mainWindow: BrowserWindow | null = null
+let dataDir = ''
+let mediaDir = ''
+let configPath = ''
+
+const defaultSettings: AppSettings = {
+  provider: 'groq',
+  apiKey: '',
+  qwenApiKey: '',
+  localModel: 'small.en',
+  playbackRate: 1,
+  loopPause: 1,
+  blindMode: false,
+  strictCase: false,
+}
+
+function getSettings(): AppSettings {
+  try {
+    return { ...defaultSettings, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) }
+  } catch {
+    return { ...defaultSettings }
+  }
+}
+
+function decorateProject(project: Project): Project {
+  const absoluteAudioPath = path.join(dataDir, project.audio_path)
+  return {
+    ...project,
+    source_exists: fs.existsSync(project.source_path),
+    audio_url: toMediaUrl(absoluteAudioPath),
+    source_url: fs.existsSync(project.source_path) ? toMediaUrl(project.source_path) : undefined,
+  }
+}
+
+function toMediaUrl(filePath: string) {
+  return `local-media://play/${encodeURIComponent(filePath)}`
+}
+
+async function selectMedia() {
+  if (!mainWindow) return null
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: '选择音视频文件',
+    properties: ['openFile'],
+    filters: [
+      { name: '音视频文件', extensions: ['mp4', 'mkv', 'mov', 'mp3', 'wav', 'm4a'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  })
+  if (result.canceled || !result.filePaths[0]) return null
+  const filePath = result.filePaths[0]
+  return { path: filePath, title: path.basename(filePath, path.extname(filePath)) }
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('dialog:select-media', selectMedia)
+  ipcMain.handle('dialog:relocate-media', selectMedia)
+  ipcMain.handle('projects:list', () => listProjects().map(decorateProject))
+  ipcMain.handle('projects:get', (_event, id: string) => {
+    const project = getProject(id)
+    return project ? decorateProject(project) : null
+  })
+  ipcMain.handle('projects:delete', (_event, id: string) => {
+    deleteProject(id)
+    fs.rmSync(path.join(mediaDir, id), { recursive: true, force: true })
+  })
+  ipcMain.handle('projects:save-region', (_event, id: string, start: number, end: number) => {
+    saveRegion(id, start, Math.max(start, end))
+  })
+  ipcMain.handle('projects:relocate', (_event, id: string, sourcePath: string) => {
+    if (!fs.existsSync(sourcePath)) throw new Error('所选文件不存在')
+    updateSourcePath(id, sourcePath)
+    const project = getProject(id)
+    return project ? decorateProject(project) : null
+  })
+  ipcMain.handle('segments:list', (_event, projectId: string) => listSegments(projectId))
+  ipcMain.handle('segments:update', (_event, id: number, text: string) => updateSegment(id, text))
+  ipcMain.handle('segments:split', (_event, id: number, cursor?: number) => splitSegment(id, cursor))
+  ipcMain.handle('segments:merge', (_event, id: number) => mergeSegment(id))
+  ipcMain.handle('practice:record', (_event, projectId: string, result: PracticeResult) => recordPractice(projectId, result))
+  ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('settings:save', (_event, settings: AppSettings) => {
+    const safeSettings: AppSettings = {
+      provider: ['groq', 'qwen', 'local'].includes(settings.provider) ? settings.provider : 'groq',
+      apiKey: settings.apiKey.trim(),
+      qwenApiKey: settings.qwenApiKey.trim(),
+      localModel: settings.localModel === 'base.en' ? 'base.en' : 'small.en',
+      playbackRate: [0.5, 0.75, 1, 1.25].includes(settings.playbackRate) ? settings.playbackRate : 1,
+      loopPause: Math.min(3, Math.max(0, Number(settings.loopPause))),
+      blindMode: Boolean(settings.blindMode),
+      strictCase: Boolean(settings.strictCase),
+    }
+    fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
+  })
+
+  ipcMain.handle('project:import', async (event, sourcePath: string, title: string) => {
+    if (!fs.existsSync(sourcePath)) throw new Error('本地媒体文件不存在，请重新选择')
+    const settings = getSettings()
+    const providerName = settings.provider === 'qwen' ? '通义 Qwen' : settings.provider === 'local' ? '本地 faster-whisper' : 'Groq'
+    if (settings.provider !== 'local' && (settings.provider === 'qwen' ? !settings.qwenApiKey : !settings.apiKey)) {
+      throw new Error(`请先在设置中填写 ${providerName} API Key`)
+    }
+    const recognitionMessage = settings.provider === 'local'
+      ? `正在加载 ${settings.localModel} 本地模型并识别，首次使用需下载模型…`
+      : `${providerName} 正在识别语音并对齐时间轴…`
+
+    const id = randomUUID()
+    const projectMediaDir = path.join(mediaDir, id)
+    const audioPath = path.join(projectMediaDir, 'audio.wav')
+    const relativeAudioPath = path.join('media', id, 'audio.wav')
+    const sendProgress = (progress: ImportProgress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('import:progress', progress)
+    }
+
+    try {
+      sendProgress({ stage: 'extract', progress: 0, message: '正在抽离轻量化音频…' })
+      let duration = await extractAudio(sourcePath, audioPath, (percent) => {
+        sendProgress({ stage: 'extract', progress: percent * 0.35, message: '正在抽离轻量化音频…' })
+      })
+      sendProgress({ stage: 'transcribe', progress: 35, message: recognitionMessage })
+      const segments = await transcribeAudio(audioPath, settings, dataDir, (percent) => {
+        sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.6, message: recognitionMessage })
+      })
+      sendProgress({ stage: 'save', progress: 97, message: '正在写入本地数据库…' })
+      duration = Math.max(duration, ...segments.map((segment) => segment.end))
+      createProject({ id, title: title.trim() || path.basename(sourcePath, path.extname(sourcePath)), source_path: sourcePath, audio_path: relativeAudioPath, duration })
+      insertSegments(id, segments.map((segment) => ({ start_time: segment.start, end_time: segment.end, text: segment.text })))
+      sendProgress({ stage: 'save', progress: 100, message: '导入完成' })
+      return decorateProject(getProject(id)!)
+    } catch (error) {
+      deleteProject(id)
+      fs.rmSync(projectMediaDir, { recursive: true, force: true })
+      throw error
+    }
+  })
+
+  ipcMain.on('window:minimize', () => mainWindow?.minimize())
+  ipcMain.on('window:maximize', () => {
+    if (mainWindow?.isMaximized()) mainWindow.unmaximize()
+    else mainWindow?.maximize()
+  })
+  ipcMain.on('window:close', () => mainWindow?.close())
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1080,
+    minHeight: 720,
+    show: false,
+    backgroundColor: '#f5f6f8',
+    frame: false,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  })
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url !== mainWindow?.webContents.getURL()) event.preventDefault()
+  })
+
+  if (isDev) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL!)
+  else mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+}
+
+app.whenReady().then(() => {
+  const rootDir = app.isPackaged && !isDev ? path.dirname(app.getPath('exe')) : (process.env.LISTENWRITE_PROJECT_ROOT || process.cwd())
+  console.info(`[声写] 本地数据目录：${path.join(rootDir, 'data')}`)
+  dataDir = path.join(rootDir, 'data')
+  mediaDir = path.join(dataDir, 'media')
+  configPath = path.join(dataDir, 'config.json')
+  fs.mkdirSync(mediaDir, { recursive: true })
+  if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
+  initDatabase(dataDir)
+
+  protocol.handle('local-media', (request) => {
+    const encodedPath = new URL(request.url).pathname.slice(1)
+    const filePath = decodeURIComponent(encodedPath)
+    if (!fs.existsSync(filePath)) return new Response('Media not found', { status: 404 })
+    return net.fetch(pathToFileURL(filePath).toString())
+  })
+
+  Menu.setApplicationMenu(null)
+  registerIpcHandlers()
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('will-quit', stopLocalWhisper)
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
