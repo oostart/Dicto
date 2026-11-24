@@ -2,17 +2,33 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, Combine, Edit3, ListChecks, Loader2, Play, Scissors, Sparkles } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
-import type { Segment } from '../types'
+import type { Region, Segment } from '../types'
 import { clamp, formatTime, parseTimeInput } from '../utils/format'
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings } = useAppStore()
   const playerRef = useRef<WaveformPlayerHandle>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
-  const [activeId, setActiveId] = useState<number | null>(null)
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [activeId, setActiveId] = useState<number | null>(() => {
+    if (!segments.length) return null
+    if (!region) return segments[0].id
+    return [...segments].filter((segment) => segment.start_time <= region.start + 0.02).at(-1)?.id ?? segments[0].id
+  })
+
+  // 进入校对页时，把练习区间对齐到「当前段落」的完整时间段：左右两边始终是同一份数据
+  useEffect(() => {
+    const segment = segments.find((item) => item.id === activeId) ?? segments[0]
+    if (!segment) return
+    if (segment.id !== activeId) setActiveId(segment.id)
+    if (!region || Math.abs(region.start - segment.start_time) > 0.01 || Math.abs(region.end - segment.end_time) > 0.01) {
+      setRegion({ start: segment.start_time, end: segment.end_time })
+    }
+    // 只在进入页面时对齐一次，后续由用户操作驱动
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const selectedSegments = useMemo(() => segments.filter((segment) => selectedIds.includes(segment.id)).sort((a, b) => a.seq_index - b.seq_index), [segments, selectedIds])
   const editedCount = segments.filter((segment) => segment.is_edited).length
@@ -23,12 +39,24 @@ export default function SubtitleEditor() {
     : null
   const range = region && region.end > region.start ? region : selectionRange
   const mediaDuration = project.duration > 0 ? project.duration : range?.end ?? 0
+  // 当前练习区间实际覆盖到的句子（只统计有交集的部分，区间边界略有误差也算）
+  const rangeSegments = range
+    ? segments.filter((segment) => segment.end_time > range.start + 0.01 && segment.start_time < range.end - 0.01)
+    : []
 
-  const playSegment = (segment: Segment) => {
+  const selectSegment = (segment: Segment, play = false) => {
     setActiveId(segment.id)
-    const nextRegion = { start: segment.start_time, end: segment.end_time }
-    setRegion(nextRegion)
-    playerRef.current?.playRange(segment.start_time, segment.end_time)
+    setRegion({ start: segment.start_time, end: segment.end_time })
+    if (play) playerRef.current?.playRange(segment.start_time, segment.end_time)
+  }
+
+  // 区间确认变化后直接写回「当前段落」的开始/结束时间，左右两边保持同一份数据
+  const commitRegion = (next: Region, persist = true) => {
+    const start = Math.max(0, next.start)
+    const end = Math.max(next.end, start + 0.05)
+    setRegion({ start, end }, persist)
+    if (!persist || !activeId) return
+    void window.api.updateSegmentTimes(activeId, start, end).then(() => refreshSegments())
   }
 
   const toggleSelected = (segment: Segment) => {
@@ -50,13 +78,21 @@ export default function SubtitleEditor() {
 
   const applySelection = () => {
     if (!selectedSegments.length) return
-    setRegion({ start: selectedSegments[0].start_time, end: selectedSegments[selectedSegments.length - 1].end_time })
     setActiveId(selectedSegments[0].id)
+    setRegion({ start: selectedSegments[0].start_time, end: selectedSegments[selectedSegments.length - 1].end_time })
   }
 
-  const startPractice = () => {
+  const startPractice = async () => {
+    const next = selectedSegments.length
+      ? { start: selectedSegments[0].start_time, end: selectedSegments[selectedSegments.length - 1].end_time }
+      : region
     if (selectedSegments.length) applySelection()
-    setView('practice')
+    // 进入练习前再落库一次，确保右侧时间框的最后一次调整一定被保存
+    try {
+      if (next) await window.api.saveRegion(project.id, next.start, next.end)
+    } finally {
+      setView('practice')
+    }
   }
 
   const mutateSegments = async (action: () => Promise<void>) => {
@@ -86,7 +122,7 @@ export default function SubtitleEditor() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1320px] p-6">
-          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={(next) => setRegion(next)} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} />
+          <WaveformPlayer ref={playerRef} project={project} region={region} onRegionChange={(next) => commitRegion(next)} playbackRate={playbackRate} onPlaybackRateChange={setPlaybackRate} />
 
           <div className="mt-5 grid min-h-[480px] grid-cols-[minmax(0,1fr)_264px] gap-5">
             <section className="panel min-w-0 overflow-hidden">
@@ -103,7 +139,8 @@ export default function SubtitleEditor() {
                     active={activeId === segment.id}
                     selected={selectedIds.includes(segment.id)}
                     disabled={busy}
-                    onPlay={() => playSegment(segment)}
+                    onSelect={() => selectSegment(segment)}
+                    onPlay={() => selectSegment(segment, true)}
                     onToggle={() => toggleSelected(segment)}
                     onSave={async (text) => { await window.api.updateSegment(segment.id, text); await refreshSegments() }}
                     onSplit={async (cursor) => mutateSegments(() => window.api.splitSegment(segment.id, cursor))}
@@ -115,7 +152,7 @@ export default function SubtitleEditor() {
 
             <aside className="space-y-4">
               <section className="panel p-5">
-                <div className="flex items-center justify-between"><h3 className="text-sm font-bold">练习区间</h3><span className="rounded-md bg-[#f0f2ff] px-2 py-1 text-[10px] font-bold text-accent">{selectedSegments.length || '—'} 句</span></div>
+                <div className="flex items-center justify-between"><h3 className="text-sm font-bold">练习区间</h3><span className="rounded-md bg-[#f0f2ff] px-2 py-1 text-[10px] font-bold text-accent">{range ? `${rangeSegments.length} 句` : '— 句'}</span></div>
                 {range ? <>
                   <div className="mt-4 space-y-1 rounded-xl bg-[#f7f8fb] p-3">
                     <TimeField
@@ -123,14 +160,14 @@ export default function SubtitleEditor() {
                       value={range.start}
                       min={0}
                       max={Math.max(0, range.end - 0.1)}
-                      onChange={(value, persist) => setRegion({ start: value, end: range.end }, persist)}
+                      onChange={(value, persist) => commitRegion({ start: value, end: range.end }, persist)}
                     />
                     <TimeField
                       label="结束时间"
                       value={range.end}
                       min={range.start + 0.1}
                       max={Math.max(range.end, mediaDuration)}
-                      onChange={(value, persist) => setRegion({ start: range.start, end: value }, persist)}
+                      onChange={(value, persist) => commitRegion({ start: range.start, end: value }, persist)}
                     />
                   </div>
                   <p className="mt-2 text-[10px] leading-4 text-muted">按住时间左右拖动微调，双击可输入数字</p>
@@ -157,6 +194,7 @@ interface RowProps {
   active: boolean
   selected: boolean
   disabled: boolean
+  onSelect: () => void
   onPlay: () => void
   onToggle: () => void
   onSave: (text: string) => Promise<void>
@@ -164,7 +202,7 @@ interface RowProps {
   onMerge: () => Promise<void>
 }
 
-function SubtitleRow({ segment, active, selected, disabled, onPlay, onToggle, onSave, onSplit, onMerge }: RowProps) {
+function SubtitleRow({ segment, active, selected, disabled, onSelect, onPlay, onToggle, onSave, onSplit, onMerge }: RowProps) {
   const [text, setText] = useState(segment.text)
   const [saving, setSaving] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -185,17 +223,17 @@ function SubtitleRow({ segment, active, selected, disabled, onPlay, onToggle, on
   }
 
   return (
-    <div className={`group relative flex gap-3 px-4 py-4 transition ${active ? 'bg-[#f6f7ff]' : selected ? 'bg-[#fafaff]' : 'hover:bg-[#fafbfc]'}`}>
+    <div onClick={onSelect} className={`group relative flex cursor-pointer gap-3 px-4 py-4 transition ${active ? 'bg-[#f6f7ff]' : selected ? 'bg-[#fafaff]' : 'hover:bg-[#fafbfc]'}`}>
       {active && <div className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
-      <button onClick={onToggle} className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${selected ? 'border-accent bg-accent text-white' : 'border-[#d6dbe5] bg-white hover:border-accent'}`}>{selected && <Check size={11} strokeWidth={3} />}</button>
-      <button onClick={onPlay} className="w-[78px] shrink-0 text-left" title="循环试听此句"><span className={`flex items-center gap-1 font-mono text-[10px] ${active ? 'font-bold text-accent' : 'text-muted group-hover:text-accent'}`}><Play size={10} fill={active ? 'currentColor' : 'none'} />{formatTime(segment.start_time, true)}</span><span className="mt-1 block font-mono text-[9px] text-[#b0b6c2]">{formatTime(segment.end_time, true)}</span></button>
+      <button onClick={(event) => { event.stopPropagation(); onToggle() }} className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${selected ? 'border-accent bg-accent text-white' : 'border-[#d6dbe5] bg-white hover:border-accent'}`}>{selected && <Check size={11} strokeWidth={3} />}</button>
+      <button onClick={(event) => { event.stopPropagation(); onPlay() }} className="w-[78px] shrink-0 text-left" title="循环试听此句"><span className={`flex items-center gap-1 font-mono text-[10px] ${active ? 'font-bold text-accent' : 'text-muted group-hover:text-accent'}`}><Play size={10} fill={active ? 'currentColor' : 'none'} />{formatTime(segment.start_time, true)}</span><span className="mt-1 block font-mono text-[9px] text-[#b0b6c2]">{formatTime(segment.end_time, true)}</span></button>
       <div className="min-w-0 flex-1">
         <textarea ref={textareaRef} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => void save()} rows={1} className="block w-full resize-none overflow-hidden rounded-md bg-transparent px-1 py-0.5 text-[13px] leading-6 text-[#303b52] focus:bg-white focus:ring-1 focus:ring-accent" />
         <div className="mt-1 flex h-5 items-center gap-2 px-1 text-[10px] text-muted">{saving ? <span className="flex items-center gap-1 text-accent"><Loader2 size={11} className="animate-spin" />保存中</span> : segment.is_edited ? <span className="text-[#4a9a79]">已校对</span> : <span className="opacity-0 transition group-hover:opacity-100">AI 识别原文</span>}</div>
       </div>
       <div className="flex shrink-0 items-start gap-0.5 opacity-0 transition group-hover:opacity-100">
-        <button disabled={disabled} className="icon-btn h-7 w-7" title="在光标处拆分句子" onClick={() => void onSplit(textareaRef.current?.selectionStart)}><Scissors size={13} /></button>
-        <button disabled={disabled} className="icon-btn h-7 w-7" title="与下一句合并" onClick={() => void onMerge()}><Combine size={14} /></button>
+        <button disabled={disabled} className="icon-btn h-7 w-7" title="在光标处拆分句子" onClick={(event) => { event.stopPropagation(); void onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} /></button>
+        <button disabled={disabled} className="icon-btn h-7 w-7" title="与下一句合并" onClick={(event) => { event.stopPropagation(); void onMerge() }}><Combine size={14} /></button>
       </div>
     </div>
   )

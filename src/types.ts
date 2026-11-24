@@ -144,6 +144,7 @@ export interface DesktopApi {
   updateSegment: (id: number, text: string) => Promise<void>
   splitSegment: (id: number, cursor?: number) => Promise<void>
   mergeSegment: (id: number) => Promise<void>
+  updateSegmentTimes: (id: number, start: number, end: number) => Promise<void>
   recordPractice: (projectId: string, result: PracticeResult) => Promise<void>
   getSettings: () => Promise<AppSettings>
   saveSettings: (settings: AppSettings) => Promise<void>

@@ -111,6 +111,7 @@ export default function DictationArena() {
   const [immersive, setImmersive] = useState(false)
 
   const ordered = useMemo(() => [...segments].sort((a, b) => a.seq_index - b.seq_index), [segments])
+  const [initialRegion] = useState(() => (region && region.end > region.start ? { ...region } : null))
   const [initialIndex] = useState(() => {
     if (!region) return 0
     const index = segmentIndexAt(ordered, region.start)
@@ -145,10 +146,14 @@ export default function DictationArena() {
     setSaving(true)
     const seconds = Math.max(1, (Date.now() - startedAtRef.current) / 1000)
     const attempts = correctChars + errors
+    // 保留用户在校对页微调过的区间；只有区间跑出当前句时才退回整句
+    const startTime = Math.max(activeSegment.start_time, region?.start ?? activeSegment.start_time)
+    const endTime = Math.min(activeSegment.end_time, region?.end ?? activeSegment.end_time)
+    const inRange = endTime > startTime
     try {
       await window.api.recordPractice(project.id, {
-        startTime: activeSegment.start_time,
-        endTime: activeSegment.end_time,
+        startTime: inRange ? startTime : activeSegment.start_time,
+        endTime: inRange ? endTime : activeSegment.end_time,
         accuracy: attempts ? (correctChars / attempts) * 100 : 0,
         wpm: Math.round((correctChars / 5 / seconds) * 60),
       })
@@ -159,7 +164,7 @@ export default function DictationArena() {
     } finally {
       setSaving(false)
     }
-  }, [project?.id, activeSegment?.id, activeSegment?.start_time, activeSegment?.end_time])
+  }, [project?.id, activeSegment?.id, activeSegment?.start_time, activeSegment?.end_time, region?.start, region?.end])
 
   const finishSession = useCallback((correctChars: number, errors: number, early = false) => {
     playerRef.current?.pause()
@@ -215,7 +220,10 @@ export default function DictationArena() {
     savedRef.current = false
     startedAtRef.current = Date.now()
     const segment = ordered[initialIndex]
-    if (segment) setRegion({ start: segment.start_time, end: segment.end_time })
+    if (segment) {
+      // 再练一次沿用进入练习时的区间（包括手动微调过的子区间）
+      setRegion(initialRegion ?? { start: segment.start_time, end: segment.end_time })
+    }
     setTimeout(() => inputRef.current?.focus(), 50)
   }
 
@@ -264,12 +272,11 @@ export default function DictationArena() {
     }
   }
 
-  // 进入练习时把区间对齐到当前段落，避免音频同时循环多句
+  // 进入练习时不再改写用户设置好的区间；只有完全没有区间时才退回当前句范围
   useEffect(() => {
-    const segment = ordered[activeIndex]
-    if (!segment) return
-    if (!region || Math.abs(region.start - segment.start_time) > 0.01 || Math.abs(region.end - segment.end_time) > 0.01) {
-      setRegion({ start: segment.start_time, end: segment.end_time })
+    if (!region) {
+      const segment = ordered[activeIndex]
+      if (segment) setRegion({ start: segment.start_time, end: segment.end_time })
     }
     const timer = setTimeout(() => inputRef.current?.focus(), 80)
     return () => clearTimeout(timer)

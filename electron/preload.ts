@@ -19,6 +19,7 @@ const api = {
   updateSegment: (id: number, text: string) => ipcRenderer.invoke('segments:update', id, text),
   splitSegment: (id: number, cursor?: number) => ipcRenderer.invoke('segments:split', id, cursor),
   mergeSegment: (id: number) => ipcRenderer.invoke('segments:merge', id),
+  updateSegmentTimes: (id: number, start: number, end: number) => ipcRenderer.invoke('segments:update-times', id, start, end),
   recordPractice: (projectId: string, result: PracticeResult) => ipcRenderer.invoke('practice:record', projectId, result),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),

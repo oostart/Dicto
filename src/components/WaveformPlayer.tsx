@@ -132,15 +132,19 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
 
   useEffect(() => {
     const regions = regionsRef.current
-    if (!regions || !ready) return
+    if (!regions) return
     programmaticRegion.current = true
-    const [existing] = regions.getRegions()
+    const existing = regions.getRegions()
     if (region && region.end > region.start) {
-      // 右侧面板拖动微调时会高频更新区间，就地修改避免反复销毁重建造成闪烁
-      if (existing) existing.setOptions({ start: region.start, end: region.end })
-      else regions.addRegion({ start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
-    } else if (existing) {
-      existing.remove()
+      if (existing.length) {
+        // 右侧时间框/外部队列改动时，直接就地更新已选区，避免反复销毁重建造成闪烁
+        existing[0].setOptions({ start: region.start, end: region.end })
+        existing.slice(1).forEach((item) => item.remove())
+      } else if (ready) {
+        regions.addRegion({ start: region.start, end: region.end, color: 'rgba(81, 103, 246, 0.14)', drag: true, resize: true })
+      }
+    } else {
+      existing.forEach((item) => item.remove())
     }
     queueMicrotask(() => { programmaticRegion.current = false })
   }, [region?.start, region?.end, ready])

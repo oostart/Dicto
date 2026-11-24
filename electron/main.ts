@@ -16,6 +16,7 @@ import {
   saveRegion,
   splitSegment,
   updateSegment,
+  updateSegmentTimes,
   updateSourcePath,
 } from './db'
 import { extractAudio } from './media'
@@ -125,6 +126,7 @@ function registerIpcHandlers() {
   ipcMain.handle('segments:update', (_event, id: number, text: string) => updateSegment(id, text))
   ipcMain.handle('segments:split', (_event, id: number, cursor?: number) => splitSegment(id, cursor))
   ipcMain.handle('segments:merge', (_event, id: number) => mergeSegment(id))
+  ipcMain.handle('segments:update-times', (_event, id: number, start: number, end: number) => updateSegmentTimes(id, start, end))
   ipcMain.handle('practice:record', (_event, projectId: string, result: PracticeResult) => recordPractice(projectId, result))
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', (_event, settings: AppSettings) => {

@@ -130,10 +130,17 @@ export function mergeSegment(id: number) {
   })()
 }
 
+export function updateSegmentTimes(id: number, start: number, end: number) {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
+  db.prepare('UPDATE segments SET start_time = ?, end_time = ?, is_edited = 1 WHERE id = ?').run(start, end, id)
+  touchProjectBySegment(id)
+}
+
 export function recordPractice(projectId: string, result: PracticeResult) {
+  // 只记录成绩并刷新活跃时间：练习成绩不应该覆盖用户在校对页保存的练习区间
   db.transaction(() => {
     db.prepare('INSERT INTO practice_logs (project_id, start_time, end_time, accuracy, wpm) VALUES (?, ?, ?, ?, ?)').run(projectId, result.startTime, result.endTime, result.accuracy, result.wpm)
-    db.prepare('UPDATE projects SET last_region_start = ?, last_region_end = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(result.startTime, result.endTime, projectId)
+    db.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(projectId)
   })()
 }
 
