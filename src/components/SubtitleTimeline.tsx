@@ -34,8 +34,71 @@ const MIN_SPAN = 0.1
 const SNAP_PX = 8
 const RULER_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
 const RULER_HEIGHT = 28
-const AUDIO_HEIGHT = 88
+const AUDIO_HEIGHT = 104
 const SUBTITLE_HEIGHT = 60
+
+// 单块 canvas 的峰值，供首帧（全局峰值尚未计算）兜底使用
+function computePeak(channelData: Array<Float32Array | number[]>) {
+  let peak = 0
+  for (const channel of channelData) {
+    for (let i = 0; i < channel.length; i += 1) {
+      const value = Math.abs(channel[i])
+      if (value > peak) peak = value
+    }
+  }
+  return peak
+}
+
+// 逐设备像素列绘制连续 min/max 包络；fillStyle 由 WaveSurfer 设为 waveColor
+function renderEnvelope(channelData: Array<Float32Array | number[]>, ctx: CanvasRenderingContext2D, peak: number) {
+  const width = ctx.canvas.width
+  const height = ctx.canvas.height
+  if (!width || !height) return
+  const channels = channelData.filter((channel) => channel.length > 0)
+  if (!channels.length) return
+  const sampleCount = channels[0].length
+  if (!sampleCount) return
+  const scalePeak = peak > 0 ? peak : computePeak(channels)
+  if (!scalePeak) return
+
+  const samplesPerPixel = sampleCount / width
+  const lows = new Float32Array(width)
+  const highs = new Float32Array(width)
+  for (let x = 0; x < width; x += 1) {
+    const start = Math.floor(x * samplesPerPixel)
+    const end = Math.max(start + 1, Math.floor((x + 1) * samplesPerPixel))
+    let min = Number.POSITIVE_INFINITY
+    let max = Number.NEGATIVE_INFINITY
+    for (const channel of channels) {
+      const limit = Math.min(end, channel.length)
+      for (let i = start; i < limit; i += 1) {
+        const value = channel[i]
+        if (value < min) min = value
+        if (value > max) max = value
+      }
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      min = 0
+      max = 0
+    }
+    lows[x] = min
+    highs[x] = max
+  }
+
+  const half = height / 2
+  const scale = (half * 0.92) / scalePeak
+  ctx.beginPath()
+  for (let x = 0; x < width; x += 1) {
+    const y = half - highs[x] * scale
+    if (x === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  for (let x = width - 1; x >= 0; x -= 1) {
+    ctx.lineTo(x, half - lows[x] * scale)
+  }
+  ctx.closePath()
+  ctx.fill()
+}
 
 interface DragBase {
   originX: number
@@ -71,6 +134,10 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const zoomAnchorRef = useRef<{ time: number; offset: number } | null>(null)
   // 连续滚轮在 React 重渲染前累计缩放值，避免多事件互相覆盖
   const zoomTargetRef = useRef<number | null>(null)
+  // 滚轮缩放合并到每帧最多一次状态更新
+  const zoomFrameRef = useRef<number | null>(null)
+  // 整段音频的全局峰值，保证多块 canvas 的包络振幅一致
+  const peakRef = useRef(0)
   const setCurrentProject = useAppStore((state) => state.setCurrentProject)
 
   const [ready, setReady] = useState(false)
@@ -104,6 +171,24 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   playbackRateRef.current = playbackRate
   callbacksRef.current = { onActivate, onRegionChange, onTimesChange }
 
+  // 滚轮高频事件合并到每帧最多一次状态更新
+  const scheduleZoom = (next: number) => {
+    zoomTargetRef.current = next
+    if (zoomFrameRef.current != null) return
+    zoomFrameRef.current = requestAnimationFrame(() => {
+      zoomFrameRef.current = null
+      const value = zoomTargetRef.current
+      if (value != null) setPxPerSec(value)
+    })
+  }
+
+  const cancelScheduledZoom = () => {
+    if (zoomFrameRef.current != null) {
+      cancelAnimationFrame(zoomFrameRef.current)
+      zoomFrameRef.current = null
+    }
+  }
+
   const activeSegment = segments.find((segment) => segment.id === activeId) ?? null
   const innerWidth = Math.max(1, duration * pxPerSec)
   const totalDuration = duration > 0 ? duration : project.duration
@@ -125,23 +210,21 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     setCurrentTime(0)
     setPlaying(false)
     stopAtRef.current = null
+    peakRef.current = 0
     const wavesurfer = WaveSurfer.create({
       container: waveRef.current,
       media: videoRef.current,
       url: mediaUrl,
       height: AUDIO_HEIGHT,
-      waveColor: '#d9deeb',
+      waveColor: '#c3cce4',
       progressColor: '#7183ef',
       cursorWidth: 0,
-      barWidth: 2,
-      barGap: 2,
-      barRadius: 2,
-      normalize: true,
       interact: false,
       dragToSeek: false,
       autoScroll: false,
       hideScrollbar: true,
       fillParent: true,
+      renderFunction: (data, ctx) => renderEnvelope(data, ctx, peakRef.current),
     })
     wavesurferRef.current = wavesurfer
 
@@ -160,6 +243,19 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     }
     wavesurfer.on('ready', () => {
       const total = wavesurfer.getDuration()
+      // 计算整段音频的全局峰值，避免每块 canvas 各自归一化导致振幅跳变
+      const buffer = wavesurfer.getDecodedData()
+      let peak = 0
+      if (buffer) {
+        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+          const data = buffer.getChannelData(channel)
+          for (let i = 0; i < data.length; i += 1) {
+            const value = Math.abs(data[i])
+            if (value > peak) peak = value
+          }
+        }
+      }
+      peakRef.current = peak || 1
       setDuration(total)
       setReady(true)
       wavesurfer.setPlaybackRate(playbackRateRef.current, true)
@@ -189,28 +285,23 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
 
-  // 缩放锚点：DOM 宽度更新后、绘制前同步调整滚动位置，避免先跳到旧位置再回正
+  // 缩放锚点与波形重绘：都在 DOM 宽度更新后、浏览器绘制前同步完成，避免闪一帧旧画面
   useLayoutEffect(() => {
     const viewport = scrollRef.current
-    if (!viewport) return
-    const anchor = zoomAnchorRef.current
-    if (anchor) {
-      const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth)
-      viewport.scrollLeft = clamp(anchor.time * pxPerSec - anchor.offset, 0, maxScroll)
-      zoomAnchorRef.current = null
+    if (viewport) {
+      const anchor = zoomAnchorRef.current
+      if (anchor) {
+        const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth)
+        viewport.scrollLeft = clamp(anchor.time * pxPerSec - anchor.offset, 0, maxScroll)
+        zoomAnchorRef.current = null
+      }
     }
     zoomTargetRef.current = pxPerSec
-  }, [pxPerSec])
 
-  // 缩放后按新容器宽度重绘波形（滚动位置已由上面的 layout effect 处理）
-  useEffect(() => {
-    if (!ready) return
-    const frame = requestAnimationFrame(() => {
-      const wavesurfer = wavesurferRef.current
-      if (!wavesurfer || !wavesurfer.getDecodedData()) return
+    const wavesurfer = wavesurferRef.current
+    if (ready && wavesurfer && wavesurfer.getDecodedData()) {
       wavesurfer.zoom(0)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
   }, [pxPerSec, ready])
 
   // 播放时让播放头保持在视口内
@@ -304,6 +395,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const fitToViewport = () => {
     const viewport = scrollRef.current
     if (!viewport || totalDuration <= 0) return
+    cancelScheduledZoom()
     const next = clamp(round2(viewport.clientWidth / totalDuration), ZOOM_MIN, ZOOM_MAX)
     zoomAnchorRef.current = null
     zoomTargetRef.current = next
@@ -319,6 +411,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     const pps = pxPerSecRef.current
     const next = clamp(round2(pps * factor), ZOOM_MIN, ZOOM_MAX)
     if (Math.abs(next - pps) < 0.01) return
+    cancelScheduledZoom()
     const width = viewport.clientWidth
     const playheadX = currentTimeRef.current * pps - viewport.scrollLeft
     const offset = playheadX >= 0 && playheadX <= width ? playheadX : width / 2
@@ -346,7 +439,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         const time = clamp((viewport.scrollLeft + offset) / pps, 0, durationRef.current)
         zoomTargetRef.current = next
         zoomAnchorRef.current = { time, offset }
-        setPxPerSec(next)
+        scheduleZoom(next)
         return
       }
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
@@ -355,7 +448,10 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
       viewport.scrollLeft += event.deltaY
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
-    return () => viewport.removeEventListener('wheel', onWheel)
+    return () => {
+      viewport.removeEventListener('wheel', onWheel)
+      cancelScheduledZoom()
+    }
   }, [])
 
   const timeAt = (clientX: number) => {
@@ -717,14 +813,15 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
 
               {/* 音轨 */}
               <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: AUDIO_HEIGHT }} onPointerDown={beginSeekDrag}>
-                <div ref={waveRef} className="h-full w-full" />
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-[#eef1f7]" />
+                <div ref={waveRef} className="relative z-10 h-full w-full" />
                 {activeSegment && (
                   <div
-                    className="pointer-events-none absolute inset-y-0 bg-accent/[0.08]"
+                    className="pointer-events-none absolute inset-y-0 z-20 bg-accent/[0.08]"
                     style={{ left: activeSegment.start_time * pxPerSec, width: Math.max(1, (activeSegment.end_time - activeSegment.start_time) * pxPerSec) }}
                   />
                 )}
-                {!ready && !loadError && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/60 text-[10px] text-muted">正在绘制波形…</div>}
+                {!ready && !loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">正在绘制波形…</div>}
               </div>
 
               {/* 字幕轨 */}
