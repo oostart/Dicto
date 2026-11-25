@@ -6,6 +6,7 @@ import type { Segment } from '../types'
 import { clamp, formatTimePrecise, parseTimeInput } from '../utils/format'
 
 const MIN_SPAN = 0.1
+const TOP_ROW_HEIGHT = 344
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings } = useAppStore()
@@ -246,51 +247,54 @@ export default function SubtitleEditor() {
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1480px] p-5">
-          <div className="grid grid-cols-[minmax(0,1fr)_336px] gap-5">
-            <div className="min-w-0">
-              <SubtitleTimeline
-                ref={timelineRef}
-                project={project}
-                segments={localSegments}
-                activeId={activeId}
-                region={region}
-                playbackRate={playbackRate}
-                onPlaybackRateChange={setPlaybackRate}
-                onActivate={selectSegment}
-                onRegionChange={(next, persist) => setRegion(next, persist)}
-                onTimesChange={commitTimes}
-              />
-            </div>
+      <div className="min-h-0 flex-1 overflow-hidden p-5">
+        <div
+          className="mx-auto grid h-full min-h-0 max-w-[1480px] gap-4"
+          style={{
+            gridTemplateColumns: 'minmax(0, 1fr) 336px',
+            // 小窗口下压缩顶部预览/属性区，保证时间轴的最小可用高度（含应用标题栏 40px）
+            gridTemplateRows: `clamp(280px, 40vh, ${TOP_ROW_HEIGHT}px) minmax(0, 1fr)`,
+          }}
+        >
+          <SubtitleTimeline
+            ref={timelineRef}
+            project={project}
+            segments={localSegments}
+            activeId={activeId}
+            region={region}
+            playbackRate={playbackRate}
+            onPlaybackRateChange={setPlaybackRate}
+            onActivate={selectSegment}
+            onRegionChange={(next, persist) => setRegion(next, persist)}
+            onTimesChange={commitTimes}
+          />
 
-            <aside className="panel flex min-h-[560px] flex-col overflow-hidden">
-              <SegmentInspector
-                segment={activeSegment}
-                index={activeIndex}
-                total={ordered.length}
-                duration={mediaDuration}
-                gapPrev={activeSegment && prevSegment ? activeSegment.start_time - prevSegment.end_time : null}
-                gapNext={activeSegment && nextSegment ? nextSegment.start_time - activeSegment.end_time : null}
-                busy={busy}
-                error={error}
-                onSaveText={saveText}
-                onTimesChange={(start, end, persist) => {
-                  if (activeSegment) commitTimes(activeSegment.id, start, end, persist)
-                }}
-                onPlay={() => {
-                  if (activeSegment) timelineRef.current?.playSpan(activeSegment.start_time, activeSegment.end_time)
-                }}
-                onSplit={(cursor) => void splitActive(cursor)}
-                onMerge={() => void mergeActive()}
-                onUseRegion={() => {
-                  if (activeSegment) setRegion({ start: activeSegment.start_time, end: activeSegment.end_time })
-                }}
-                onPrev={() => { if (prevSegment) selectSegment(prevSegment.id) }}
-                onNext={() => { if (nextSegment) selectSegment(nextSegment.id) }}
-              />
-            </aside>
-          </div>
+          <aside className="panel col-start-2 row-start-1 flex min-h-0 flex-col overflow-hidden">
+            <SegmentInspector
+              segment={activeSegment}
+              index={activeIndex}
+              total={ordered.length}
+              duration={mediaDuration}
+              gapPrev={activeSegment && prevSegment ? activeSegment.start_time - prevSegment.end_time : null}
+              gapNext={activeSegment && nextSegment ? nextSegment.start_time - activeSegment.end_time : null}
+              busy={busy}
+              error={error}
+              onSaveText={saveText}
+              onTimesChange={(start, end, persist) => {
+                if (activeSegment) commitTimes(activeSegment.id, start, end, persist)
+              }}
+              onPlay={() => {
+                if (activeSegment) timelineRef.current?.playSpan(activeSegment.start_time, activeSegment.end_time)
+              }}
+              onSplit={(cursor) => void splitActive(cursor)}
+              onMerge={() => void mergeActive()}
+              onUseRegion={() => {
+                if (activeSegment) setRegion({ start: activeSegment.start_time, end: activeSegment.end_time })
+              }}
+              onPrev={() => { if (prevSegment) selectSegment(prevSegment.id) }}
+              onNext={() => { if (nextSegment) selectSegment(nextSegment.id) }}
+            />
+          </aside>
         </div>
       </div>
     </div>

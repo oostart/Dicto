@@ -34,7 +34,7 @@ const MIN_SPAN = 0.1
 const SNAP_PX = 8
 const RULER_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
 const RULER_HEIGHT = 28
-const AUDIO_HEIGHT = 104
+const MIN_AUDIO_HEIGHT = 104
 const SUBTITLE_HEIGHT = 60
 
 // 单块 canvas 的峰值，供首帧（全局峰值尚未计算）兜底使用
@@ -126,6 +126,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const waveRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
+  const tracksRef = useRef<HTMLDivElement>(null)
   const wavesurferRef = useRef<WaveSurfer | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const lastDragAtRef = useRef(0)
@@ -145,6 +146,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(project.duration)
   const [pxPerSec, setPxPerSec] = useState(DEFAULT_ZOOM)
+  const [audioHeight, setAudioHeight] = useState(MIN_AUDIO_HEIGHT)
   const [dragging, setDragging] = useState(false)
   const [useOriginal, setUseOriginal] = useState(Boolean(project.source_url))
   const [mediaWarning, setMediaWarning] = useState('')
@@ -158,6 +160,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const durationRef = useRef(duration)
   const pxPerSecRef = useRef(pxPerSec)
   const currentTimeRef = useRef(currentTime)
+  const audioHeightRef = useRef(audioHeight)
   const segmentsRef = useRef(segments)
   const regionRef = useRef(region)
   const playbackRateRef = useRef(playbackRate)
@@ -166,6 +169,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   durationRef.current = duration
   pxPerSecRef.current = pxPerSec
   currentTimeRef.current = currentTime
+  audioHeightRef.current = audioHeight
   segmentsRef.current = segments
   regionRef.current = region
   playbackRateRef.current = playbackRate
@@ -215,7 +219,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
       container: waveRef.current,
       media: videoRef.current,
       url: mediaUrl,
-      height: AUDIO_HEIGHT,
+      height: audioHeightRef.current,
       waveColor: '#c3cce4',
       progressColor: '#7183ef',
       cursorWidth: 0,
@@ -284,6 +288,40 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   useEffect(() => {
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
+
+  // 时间轴撑满剩余高度：实测横向滚动条后，把剩余高度全部分配给音轨
+  useLayoutEffect(() => {
+    const tracks = tracksRef.current
+    if (!tracks) return
+    let frame: number | null = null
+    const apply = () => {
+      frame = null
+      const viewport = scrollRef.current
+      const scrollbar = viewport ? viewport.offsetHeight - viewport.clientHeight : 6
+      const next = Math.max(
+        MIN_AUDIO_HEIGHT,
+        Math.round(tracks.clientHeight - RULER_HEIGHT - SUBTITLE_HEIGHT - scrollbar),
+      )
+      setAudioHeight((current) => (current === next ? current : next))
+    }
+    apply()
+    const observer = new ResizeObserver(() => {
+      if (frame != null) return
+      frame = requestAnimationFrame(apply)
+    })
+    observer.observe(tracks)
+    return () => {
+      if (frame != null) cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [])
+
+  // 音轨高度变化后按新高度重绘波形（绘制前完成，避免高度滞后一帧）
+  useLayoutEffect(() => {
+    const wavesurfer = wavesurferRef.current
+    if (!ready || !wavesurfer) return
+    wavesurfer.setOptions({ height: audioHeight })
+  }, [audioHeight, ready])
 
   // 缩放锚点与波形重绘：都在 DOM 宽度更新后、浏览器绘制前同步完成，避免闪一帧旧画面
   useLayoutEffect(() => {
@@ -671,9 +709,9 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   }
 
   return (
-    <div className="space-y-4">
-      <section className="panel overflow-hidden">
-        <div className="relative flex h-[300px] items-center justify-center bg-[#111728]">
+    <>
+      <section className="panel col-start-1 row-start-1 flex h-full min-h-0 flex-col overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center bg-[#111728]">
           {project.source_path && project.source_exists === false && (
             <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 bg-amber-50/95 px-4 py-2 text-xs text-amber-800">
               <span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span>
@@ -721,7 +759,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
           {loadError && <div className="absolute inset-0 flex items-center justify-center bg-[#0b1020]/80 px-6 text-center text-xs text-red-300">{loadError}</div>}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[#eef0f4] px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-t border-[#eef0f4] px-4 py-2.5">
           <div className="flex items-center gap-1">
             <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title="从练习区间起点重播"><RotateCcw size={16} /></button>
             <button className="icon-btn" onClick={(event) => { event.currentTarget.blur(); seekBy(-3) }} title="快退 3 秒"><SkipBack size={17} /></button>
@@ -754,8 +792,8 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         </div>
       </section>
 
-      <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eceef3] px-4 py-2.5">
+      <section className="panel col-span-2 row-start-2 flex h-full min-h-0 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#eceef3] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[#5e687e]">
             <Captions size={15} className="text-accent" />
             <span>时间轴</span>
@@ -779,15 +817,15 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
           </div>
         </div>
 
-        <div className="flex">
-          <div className="w-14 shrink-0 border-r border-[#eef0f4] bg-[#fafbfc] text-[10px] text-muted">
+        <div ref={tracksRef} className="flex min-h-0 flex-1">
+          <div className="w-14 shrink-0 overflow-hidden border-r border-[#eef0f4] bg-[#fafbfc] text-[10px] text-muted">
             <div className="flex items-center justify-center" style={{ height: RULER_HEIGHT }}>时间</div>
-            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: AUDIO_HEIGHT }}><AudioLines size={13} /><span>音轨</span></div>
+            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: audioHeight }}><AudioLines size={13} /><span>音轨</span></div>
             <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>字幕</span></div>
           </div>
 
-          <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden" style={{ cursor: dragging ? 'grabbing' : undefined }}>
-            <div ref={innerRef} className="relative select-none" style={{ width: innerWidth }}>
+          <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-scroll overflow-y-hidden" style={{ cursor: dragging ? 'grabbing' : undefined }}>
+            <div ref={innerRef} className="relative select-none" style={{ width: innerWidth, height: RULER_HEIGHT + audioHeight + SUBTITLE_HEIGHT }}>
               {/* 标尺 */}
               <div className="relative border-b border-[#eef0f4] bg-[#fbfcfe]" style={{ height: RULER_HEIGHT }} onPointerDown={beginSeekDrag}>
                 {ticks.list.map((time) => (
@@ -812,7 +850,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
               </div>
 
               {/* 音轨 */}
-              <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: AUDIO_HEIGHT }} onPointerDown={beginSeekDrag}>
+              <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: audioHeight }} onPointerDown={beginSeekDrag}>
                 <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-[#eef1f7]" />
                 <div ref={waveRef} className="relative z-10 h-full w-full" />
                 {activeSegment && (
@@ -863,19 +901,19 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
               {region && (
                 <div
                   className="pointer-events-none absolute z-20 border-x border-accent/30 bg-accent/[0.05]"
-                  style={{ top: RULER_HEIGHT, left: region.start * pxPerSec, width: Math.max(1, (region.end - region.start) * pxPerSec), height: AUDIO_HEIGHT + SUBTITLE_HEIGHT }}
+                  style={{ top: RULER_HEIGHT, bottom: 0, left: region.start * pxPerSec, width: Math.max(1, (region.end - region.start) * pxPerSec) }}
                 />
               )}
 
               {/* 播放头 */}
-              <div className="pointer-events-none absolute top-0 z-30 w-px bg-accent" style={{ left: currentTime * pxPerSec, height: RULER_HEIGHT + AUDIO_HEIGHT + SUBTITLE_HEIGHT }}>
+              <div className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-accent" style={{ left: currentTime * pxPerSec }}>
                 <div className="absolute -left-[5px] top-0 h-2.5 w-[11px] rounded-b-sm bg-accent" />
               </div>
             </div>
           </div>
         </div>
       </section>
-    </div>
+    </>
   )
 })
 
