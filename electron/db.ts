@@ -48,6 +48,51 @@ export function initDatabase(dir: string) {
   `)
 }
 
+// 切换数据目录前必须关闭连接：WAL 只有在 close 时才会合并回主库文件
+export function closeDatabase() {
+  try {
+    db?.close()
+  } catch (error) {
+    console.warn('[声写] 关闭数据库失败：', error)
+  }
+  dataDir = ''
+}
+
+// 迁移后校验目标库：完整性检查 + 行数，不通过就回滚
+export function verifyDatabase(dir: string): { ok: boolean; projects: number; segments: number; reason?: string } {
+  let probe: Database.Database | null = null
+  try {
+    probe = new Database(path.join(dir, 'database.sqlite'), { readonly: true })
+    const integrity = probe.pragma('integrity_check', { simple: true })
+    if (String(integrity) !== 'ok') {
+      return { ok: false, projects: 0, segments: 0, reason: `数据库完整性检查未通过：${String(integrity)}` }
+    }
+    const projects = (probe.prepare('SELECT COUNT(*) AS count FROM projects').get() as { count: number }).count
+    const segments = (probe.prepare('SELECT COUNT(*) AS count FROM segments').get() as { count: number }).count
+    return { ok: true, projects, segments }
+  } catch (error) {
+    return { ok: false, projects: 0, segments: 0, reason: error instanceof Error ? error.message : '无法打开数据库' }
+  } finally {
+    probe?.close()
+  }
+}
+
+// 数据目录整体搬家后，落在旧目录内的原文件路径需要跟着改写
+export function rewriteSourcePaths(oldRoot: string, newRoot: string): number {
+  if (!dataDir) return 0
+  const prefix = oldRoot.endsWith(path.sep) ? oldRoot : `${oldRoot}${path.sep}`
+  const rows = db.prepare('SELECT id, source_path FROM projects').all() as Array<{ id: string; source_path: string }>
+  let count = 0
+  for (const row of rows) {
+    if (!row.source_path.startsWith(prefix)) continue
+    const next = path.join(newRoot, row.source_path.slice(prefix.length))
+    db.prepare('UPDATE projects SET source_path = ? WHERE id = ?').run(next, row.id)
+    writeProjectSnapshot(row.id)
+    count += 1
+  }
+  return count
+}
+
 function projectIdOfSegment(segmentId: number): string | null {
   const row = db.prepare('SELECT project_id FROM segments WHERE id = ?').get(segmentId) as { project_id: string } | undefined
   return row?.project_id ?? null

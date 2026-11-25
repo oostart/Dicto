@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import {
+  closeDatabase,
   createProject,
   deleteProject,
   getProject,
@@ -14,28 +15,44 @@ import {
   mergeSegment,
   migrateProjectFolders,
   recordPractice,
+  rewriteSourcePaths,
   saveRegion,
   splitSegment,
   updateSegment,
   updateSegmentTimes,
   updateSourcePath,
+  verifyDatabase,
 } from './db'
 import { extractAudio } from './media'
 import { buildPackPreview, exportPack, importPack } from './pack'
 import { projectFolderName, projectFolderRelPath, safeFileName } from './paths'
+import {
+  compareDirs,
+  copyDirWithProgress,
+  deleteDirSafely,
+  emptyDirSafely,
+  isDirWritable,
+  isSubPath,
+  resolveDataDir,
+  writeCustomDataDir,
+} from './storage'
 import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
-import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project } from '../src/types'
+import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'local-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ])
+
+// 打包后固定应用名，保证 userData 落在 %APPDATA%\声写 而不是 package.json 的英文 name
+if (app.isPackaged) app.setName('声写')
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL
 let mainWindow: BrowserWindow | null = null
 let dataDir = ''
 let projectsDir = ''
 let configPath = ''
+let dataDirCustom = false
 
 const defaultSettings: AppSettings = {
   provider: 'groq',
@@ -100,6 +117,76 @@ async function selectMedia() {
   if (result.canceled || !result.filePaths[0]) return null
   const filePath = result.filePaths[0]
   return { path: filePath, title: path.basename(filePath, path.extname(filePath)) }
+}
+
+// 数据目录迁移：复制 → 校验 → 切换 → 清理，任一步失败都回滚到旧目录
+async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: string) {
+  const from = path.resolve(dataDir)
+  const to = path.resolve(target)
+
+  if (from === to) throw new Error('新位置和当前数据目录相同')
+  if (isSubPath(to, from)) throw new Error('新位置不能是当前数据目录的子目录')
+  if (isSubPath(from, to)) throw new Error('新位置不能是当前数据目录的上级目录')
+  if (fs.existsSync(to) && fs.readdirSync(to).length > 0) throw new Error('请选择一个空文件夹，避免覆盖已有文件')
+  if (!isDirWritable(to)) throw new Error('目标文件夹不可写，请换一个位置')
+
+  const send = (progress: number, phase: RelocatePhase, message: string) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('data:relocate-progress', { phase, progress, message } satisfies RelocateProgress)
+    }
+  }
+
+  const projectCountBefore = listProjects().length
+  stopLocalWhisper()
+  closeDatabase()
+
+  try {
+    send(0, 'copy', '正在复制数据文件…')
+    await copyDirWithProgress(from, to, (progress) => {
+      const ratio = progress.totalBytes > 0 ? progress.copiedBytes / progress.totalBytes : 0
+      send(Math.round(ratio * 80), 'copy', `正在复制数据文件 ${progress.copiedFiles}/${progress.totalFiles}`)
+    })
+
+    send(80, 'verify', '正在校验复制结果…')
+    const compared = compareDirs(from, to)
+    if (!compared.ok) throw new Error(compared.reason || '复制校验失败')
+
+    send(88, 'verify', '正在校验数据库…')
+    const verified = verifyDatabase(to)
+    if (!verified.ok) throw new Error(verified.reason || '数据库校验失败')
+    if (verified.projects !== projectCountBefore) throw new Error('数据库项目数量不一致，已中止迁移')
+
+    send(92, 'switch', '正在切换数据目录…')
+    initDatabase(to)
+    migrateProjectFolders()
+    rewriteSourcePaths(from, to)
+    // 位置记录最后写：之前任何一步失败都不会污染下次启动的指向
+    writeCustomDataDir(to)
+    dataDir = to
+    dataDirCustom = true
+    projectsDir = path.join(dataDir, 'projects')
+    configPath = path.join(dataDir, 'config.json')
+
+    send(97, 'clean', '正在清理旧目录…')
+    const cleaned = deleteDirSafely(from)
+    send(100, 'clean', '迁移完成，正在重启…')
+
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 800)
+    return cleaned ? { ok: true } : { ok: true, warning: `旧数据目录未能自动删除，可稍后手动清理：${from}` }
+  } catch (error) {
+    // 回滚：先关新库释放文件锁，再清空目标目录，最后重新打开旧库
+    closeDatabase()
+    emptyDirSafely(to)
+    try {
+      initDatabase(from)
+    } catch (reopenError) {
+      console.error('[声写] 回滚时重新打开旧数据库失败：', reopenError)
+    }
+    throw error
+  }
 }
 
 function registerIpcHandlers() {
@@ -259,6 +346,17 @@ function registerIpcHandlers() {
     const error = await shell.openPath(dataDir)
     if (error) throw new Error(error)
   })
+  ipcMain.handle('data:get-dir', () => ({ dir: dataDir, custom: dataDirCustom }))
+  ipcMain.handle('data:choose-location', async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: '选择数据目录',
+      buttonLabel: '使用此文件夹',
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+  ipcMain.handle('data:relocate', (event, target: string) => relocateDataDir(event, target))
 }
 
 function createWindow() {
@@ -270,6 +368,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#f5f6f8',
     frame: false,
+    ...(isDev ? { icon: path.join(__dirname, '../../src/assets/logo.png') } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -289,11 +388,15 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  const rootDir = app.isPackaged && !isDev ? path.dirname(app.getPath('exe')) : (process.env.LISTENWRITE_PROJECT_ROOT || process.cwd())
-  console.info(`[声写] 本地数据目录：${path.join(rootDir, 'data')}`)
-  dataDir = path.join(rootDir, 'data')
+  const resolved = resolveDataDir()
+  if (resolved.fallbackFrom) {
+    console.warn(`[声写] 自定义数据目录不可用，已回退默认位置：${resolved.fallbackFrom}`)
+  }
+  dataDir = resolved.dir
+  dataDirCustom = resolved.custom
   projectsDir = path.join(dataDir, 'projects')
   configPath = path.join(dataDir, 'config.json')
+  console.info(`[声写] 本地数据目录：${dataDir}`)
   fs.mkdirSync(projectsDir, { recursive: true })
   if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
   initDatabase(dataDir)

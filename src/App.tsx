@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, Minus, Settings, Square, X } from 'lucide-react'
+import { Minus, Settings, Square, X } from 'lucide-react'
 import { useAppStore } from './stores/useAppStore'
 import LibraryView from './components/LibraryView'
 import SubtitleEditor from './components/SubtitleEditor'
 import DictationArena from './components/DictationArena'
 import SettingsModal from './components/SettingsModal'
 import ImportDialog from './components/ImportDialog'
+import logo from './assets/logo.png'
 
 interface ImportSource { path: string; title: string }
 
@@ -28,7 +29,7 @@ export default function App() {
     <div className="flex h-full flex-col bg-canvas">
       <header className="title-bar-drag flex h-10 shrink-0 items-center justify-between border-b border-[#e7e9ef] bg-white/90 pl-4 backdrop-blur">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded-md bg-ink text-white"><AudioLines size={13} strokeWidth={2.4} /></div>
+          <img src={logo} alt="声写" className="h-5 w-5 shrink-0 object-contain" />
           <span className="text-xs font-bold tracking-[.12em] text-ink">声写</span>
           <span className="text-[10px] tracking-[.12em] text-[#a1a7b5]">LISTEN & WRITE</span>
         </div>
@@ -43,7 +44,7 @@ export default function App() {
       <main className="min-h-0 flex-1">
         {loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-4">
-            <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-2xl bg-ink text-white"><AudioLines size={24} /></div>
+            <img src={logo} alt="声写" className="h-12 w-12 animate-pulse object-contain" />
             <p className="text-sm text-muted">正在打开你的本地练习库…</p>
           </div>
         ) : bootError ? (

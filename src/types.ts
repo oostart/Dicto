@@ -119,6 +119,24 @@ export interface Region {
   end: number
 }
 
+export interface DataDirInfo {
+  dir: string
+  custom: boolean
+}
+
+export type RelocatePhase = 'copy' | 'verify' | 'switch' | 'clean'
+
+export interface RelocateProgress {
+  phase: RelocatePhase
+  progress: number
+  message: string
+}
+
+export interface RelocateResult {
+  ok: boolean
+  warning?: string
+}
+
 export interface DesktopApi {
   selectMedia: () => Promise<{ path: string; title: string } | null>
   relocateMedia: () => Promise<{ path: string; title: string } | null>
@@ -149,4 +167,8 @@ export interface DesktopApi {
   closeWindow: () => void
   setFullScreen: (on: boolean) => void
   openDataDir: () => Promise<void>
+  getDataDir: () => Promise<DataDirInfo>
+  chooseDataLocation: () => Promise<string | null>
+  relocateData: (dataDir: string) => Promise<RelocateResult>
+  onRelocateProgress: (callback: (progress: RelocateProgress) => void) => () => void
 }

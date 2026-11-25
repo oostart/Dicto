@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AudioLines, Check, Cpu, Eye, EyeOff, FolderOpen, HardDrive, KeyRound, Loader2 } from 'lucide-react'
 import Modal from './Modal'
 import { useAppStore } from '../stores/useAppStore'
 import { PLAYBACK_RATES } from '../utils/playback'
-import type { AppSettings } from '../types'
+import type { AppSettings, DataDirInfo, RelocateProgress } from '../types'
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const { settings, setSettings } = useAppStore()
@@ -11,10 +11,37 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const [showKey, setShowKey] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [dataDir, setDataDir] = useState<DataDirInfo | null>(null)
+  const [relocating, setRelocating] = useState(false)
+  const [relocateProgress, setRelocateProgress] = useState<RelocateProgress | null>(null)
   const isQwen = draft.provider === 'qwen'
   const isLocal = draft.provider === 'local'
   const activeKey = isQwen ? draft.qwenApiKey : draft.apiKey
   const providerName = isQwen ? '通义 Qwen' : isLocal ? '本地 faster-whisper' : 'Groq'
+
+  useEffect(() => {
+    void window.api.getDataDir().then(setDataDir).catch(() => setDataDir(null))
+    return window.api.onRelocateProgress(setRelocateProgress)
+  }, [])
+
+  const relocate = async () => {
+    setError('')
+    const target = await window.api.chooseDataLocation()
+    if (!target) return
+    setRelocating(true)
+    setRelocateProgress({ phase: 'copy', progress: 0, message: '正在准备迁移…' })
+    try {
+      const result = await window.api.relocateData(target)
+      // 迁移成功后主进程会自动重启，界面停在进度状态即可
+      if (result.warning) setError(result.warning)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '数据目录迁移失败')
+      setRelocating(false)
+      setRelocateProgress(null)
+      const latest = await window.api.getDataDir().catch(() => null)
+      if (latest) setDataDir(latest)
+    }
+  }
 
   const updateActiveKey = (value: string) => {
     setDraft(isQwen ? { ...draft, qwenApiKey: value } : { ...draft, apiKey: value })
@@ -35,7 +62,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal title="偏好设置" description="所有设置仅保存在应用同级的 data 目录中。" onClose={onClose} width="max-w-2xl">
+    <Modal title="偏好设置" description="设置保存在你的数据目录中，可随时更换位置。" onClose={onClose} width="max-w-2xl">
       <div className="max-h-[70vh] space-y-6 overflow-y-auto px-6 py-6">
         <section>
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold"><AudioLines size={16} className="text-accent" /> AI 识别引擎</div>
@@ -88,18 +115,34 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           <Toggle label="严格大小写" description="开启后，Hello 与 hello 将被视为不同拼写。" checked={draft.strictCase} onChange={(strictCase) => setDraft({ ...draft, strictCase })} />
         </section>
 
-        <section className="flex items-center justify-between gap-4 rounded-xl bg-[#f3f7f5] px-4 py-3">
-          <div className="min-w-0 text-[#52806d]">
-            <p className="flex items-center gap-1.5 text-xs font-semibold"><HardDrive size={15} />本地数据目录</p>
-            <p className="mt-1 text-[10px] leading-4">data/config.json · database.sqlite · projects/（每个材料一个文件夹，含 audio.wav 与 project.json）</p>
+        <section className="rounded-xl bg-[#f3f7f5] px-4 py-3">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 text-[#52806d]">
+              <p className="flex items-center gap-1.5 text-xs font-semibold"><HardDrive size={15} />本地数据目录</p>
+              <p className="mt-1 break-all font-mono text-[10px] leading-4">{dataDir?.dir ?? '读取中…'}</p>
+              <p className="mt-1 text-[10px] leading-4">
+                {dataDir?.custom ? '当前使用自定义位置' : '当前使用默认位置'} · 迁移会复制全部项目、数据库与本地模型
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col gap-2">
+              <button className="btn-secondary px-3 py-2 text-xs" onClick={() => void window.api.openDataDir()} disabled={relocating}><FolderOpen size={14} />打开目录</button>
+              <button className="btn-secondary px-3 py-2 text-xs" onClick={() => void relocate()} disabled={relocating}>{relocating ? '迁移中…' : '更改位置'}</button>
+            </div>
           </div>
-          <button className="btn-secondary shrink-0 px-3 py-2 text-xs" onClick={() => void window.api.openDataDir()}><FolderOpen size={14} />打开数据目录</button>
+          {relocating && relocateProgress && (
+            <div className="mt-3">
+              <div className="h-1.5 overflow-hidden rounded-full bg-[#dcebe4]">
+                <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${relocateProgress.progress}%` }} />
+              </div>
+              <p className="mt-1.5 text-[10px] text-[#52806d]">{relocateProgress.message}</p>
+            </div>
+          )}
         </section>
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{error}</p>}
       </div>
       <footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4">
         <button className="btn-secondary" onClick={onClose}>取消</button>
-        <button className="btn-accent min-w-24" onClick={() => void save()} disabled={saving}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}保存设置</button>
+        <button className="btn-accent min-w-24" onClick={() => void save()} disabled={saving || relocating}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}保存设置</button>
       </footer>
     </Modal>
   )

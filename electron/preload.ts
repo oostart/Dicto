@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppSettings, ImportProgress, PackProgress, PracticeResult } from '../src/types'
+import type { AppSettings, ImportProgress, PackProgress, PracticeResult, RelocateProgress } from '../src/types'
 
 const api = {
   selectMedia: () => ipcRenderer.invoke('dialog:select-media'),
@@ -39,6 +39,14 @@ const api = {
   closeWindow: () => ipcRenderer.send('window:close'),
   setFullScreen: (on: boolean) => ipcRenderer.send('window:set-fullscreen', on),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),
+  getDataDir: () => ipcRenderer.invoke('data:get-dir'),
+  chooseDataLocation: () => ipcRenderer.invoke('data:choose-location'),
+  relocateData: (dataDir: string) => ipcRenderer.invoke('data:relocate', dataDir),
+  onRelocateProgress: (callback: (progress: RelocateProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: RelocateProgress) => callback(progress)
+    ipcRenderer.on('data:relocate-progress', listener)
+    return () => ipcRenderer.removeListener('data:relocate-progress', listener)
+  },
 }
 
 contextBridge.exposeInMainWorld('api', api)

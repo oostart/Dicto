@@ -60,7 +60,8 @@
       { "from": "python", "to": "python", "filter": ["**/*"] }
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.png"
     },
     "mac": {
       "target": "dmg"
