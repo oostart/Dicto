@@ -8,7 +8,6 @@ import type { Segment } from '../types'
 
 interface SegmentProgress {
   typed: number
-  errors: number
 }
 
 interface Slot {
@@ -123,11 +122,9 @@ export default function DictationArena() {
   const targetTokens = useMemo(() => tokenize(targetText), [targetText])
   const totalChars = targetText.length
 
-  const current = activeSegment ? progress[activeSegment.id] ?? { typed: 0, errors: 0 } : { typed: 0, errors: 0 }
+  const current = activeSegment ? progress[activeSegment.id] ?? { typed: 0 } : { typed: 0 }
   const typedCount = Math.min(current.typed, totalChars)
-  const errorCount = current.errors
   const typedValue = targetText.slice(0, typedCount)
-  const accuracy = typedCount + errorCount > 0 ? (typedCount / (typedCount + errorCount)) * 100 : 0
   const wpm = elapsed > 0 ? Math.round((typedCount / 5 / elapsed) * 60) : 0
   const wordIndex = Math.max(0, typedValue.split(' ').length - 1)
   const hintToken = targetTokens[Math.min(wordIndex, Math.max(0, targetTokens.length - 1))]
@@ -150,12 +147,11 @@ export default function DictationArena() {
     setView('editor')
   }, [setView])
 
-  const persist = useCallback(async (correctChars: number, errors: number, early = false) => {
+  const persist = useCallback(async (correctChars: number, early = false) => {
     if (!project || !activeSegment || savedRef.current) return
     savedRef.current = true
     setSaving(true)
     const seconds = Math.max(1, (Date.now() - startedAtRef.current) / 1000)
-    const attempts = correctChars + errors
     // 保留用户在校对页微调过的区间；只有区间跑出当前句时才退回整句
     const startTime = Math.max(activeSegment.start_time, region?.start ?? activeSegment.start_time)
     const endTime = Math.min(activeSegment.end_time, region?.end ?? activeSegment.end_time)
@@ -164,7 +160,8 @@ export default function DictationArena() {
       await window.api.recordPractice(project.id, {
         startTime: inRange ? startTime : activeSegment.start_time,
         endTime: inRange ? endTime : activeSegment.end_time,
-        accuracy: attempts ? (correctChars / attempts) * 100 : 0,
+        // 正确率统计已移除，仅保留字段兼容数据库
+        accuracy: 0,
         wpm: Math.round((correctChars / 5 / seconds) * 60),
       })
       setFinishedEarly(early)
@@ -176,15 +173,15 @@ export default function DictationArena() {
     }
   }, [project?.id, activeSegment?.id, activeSegment?.start_time, activeSegment?.end_time, region?.start, region?.end])
 
-  const finishSession = useCallback((correctChars: number, errors: number, early = false) => {
+  const finishSession = useCallback((correctChars: number, early = false) => {
     playerRef.current?.pause()
     setCompleted(true)
-    void persist(correctChars, errors, early)
+    void persist(correctChars, early)
   }, [persist])
 
   const finishEarly = useCallback(() => {
-    finishSession(typedCount, errorCount, true)
-  }, [finishSession, typedCount, errorCount])
+    finishSession(typedCount, true)
+  }, [finishSession, typedCount])
 
   const showHint = useCallback(() => {
     if (completed || !activeSegment) return
@@ -257,10 +254,7 @@ export default function DictationArena() {
     while (matched < raw.length && matched < totalChars && charsMatch(raw[matched], targetText[matched], settings.strictCase)) matched += 1
     const rejected = raw.length > matched
     setHintLevel(0)
-    setProgress((state) => {
-      const existing = state[activeSegment.id] ?? { typed: 0, errors: 0 }
-      return { ...state, [activeSegment.id]: { typed: matched, errors: existing.errors + (rejected ? 1 : 0) } }
-    })
+    setProgress((state) => ({ ...state, [activeSegment.id]: { typed: matched } }))
     if (rejected) {
       // 输错不进入缓冲：闪一下并保留已正确输入的部分
       typingSound.error()
@@ -283,7 +277,7 @@ export default function DictationArena() {
       advanceTimerRef.current = setTimeout(() => {
         advanceTimerRef.current = null
         if (activeIndex < ordered.length - 1) goToSegment(activeIndex + 1)
-        else finishSession(totalChars, errorCount + (rejected ? 1 : 0))
+        else finishSession(totalChars)
       }, 260)
     }
   }
@@ -382,12 +376,10 @@ export default function DictationArena() {
             <h1 className="truncate text-[15px] font-bold">{project.title}</h1>
             <p className="mt-0.5 font-mono text-[10px] text-white/60">{activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {ordered.length} 段</p>
           </div>
-          {errorCount > 0 && <span className="rounded-md bg-red-400/20 px-2 py-1 text-[10px] font-medium text-red-200">错误 {errorCount}</span>}
         </div>
         <div className="flex items-center gap-3">
           <div className="glass-chip flex items-center gap-5 px-4 py-2">
             <Stat label="正确字符" value={`${typedCount} / ${totalChars}`} dark />
-            <Stat label="正确率" value={`${Math.round(accuracy)}%`} accent dark />
             <Stat label="用时" value={formatTime(elapsed)} dark />
           </div>
           <div className="glass-bar flex items-center overflow-hidden">
@@ -483,7 +475,7 @@ export default function DictationArena() {
 
               {completed && (
                 <div className="glass-panel absolute inset-x-6 bottom-6 z-10 flex items-center justify-between p-5">
-                  <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className="mt-1 text-xs text-white/60">正确率 <span className="font-bold text-mint">{Math.round(accuracy)}%</span><span className="mx-2">·</span>{wpm} WPM{saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
+                  <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className="mt-1 text-xs text-white/60">{wpm} WPM{saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
                   <div className="flex gap-2">
                     <button className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20" onClick={(event) => { event.stopPropagation(); reset() }}><RotateCcw size={14} />再练一次</button>
                     {activeIndex < ordered.length - 1 && <button className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0b1020] transition hover:bg-white/85" onClick={(event) => { event.stopPropagation(); browseTo(activeIndex + 1) }}>下一段<ArrowRight size={14} /></button>}
@@ -495,7 +487,7 @@ export default function DictationArena() {
           </div>
 
           <footer className="flex shrink-0 items-center justify-center gap-5 text-[10px] text-white/50">
-            <span className="flex items-center gap-1.5"><Keyboard size={13} />键盘即可完成练习</span>
+            <span className="flex items-center gap-1.5"><Keyboard size={13} />注意输入法</span>
             <Shortcut keys="Tab" label="重播" dark />
             <Shortcut keys="Ctrl + Space" label="播放 / 暂停" dark />
             <Shortcut keys="Ctrl + ← / →" label="前后 3 秒" dark />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Combine, ListChecks, Loader2, Play, Scissors, Target } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Loader2, Play, Scissors, Target } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
 import type { Segment } from '../types'
@@ -12,6 +12,8 @@ const ROW1_MAX = 420
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
+  // 键盘 Tab 重播时需要读取当前选中句，避免把监听器绑到会频繁变化的状态上
+  const activeSegmentRef = useRef<Segment | null>(null)
   const persistedTimesRef = useRef<Map<number, { start: number; end: number }>>(new Map())
   const [localSegments, setLocalSegments] = useState<Segment[]>(segments)
   const [activeId, setActiveId] = useState<number | null>(() => {
@@ -52,7 +54,7 @@ export default function SubtitleEditor() {
     }
   }, [localSegments, activeId])
 
-  // Ctrl + Space 播放 / 暂停；空格与方向键在非输入状态下生效
+  // Ctrl + Space 播放 / 暂停；Tab 重播当前句；空格与方向键在非输入状态下生效
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -64,6 +66,12 @@ export default function SubtitleEditor() {
         return
       }
       if (typing) return
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        const segment = activeSegmentRef.current
+        if (segment) timelineRef.current?.playSpan(segment.start_time, segment.end_time)
+        return
+      }
       if (isSpace) {
         event.preventDefault()
         if (!event.repeat) timelineRef.current?.toggle()
@@ -81,13 +89,12 @@ export default function SubtitleEditor() {
 
   const ordered = useMemo(() => [...localSegments].sort((a, b) => a.seq_index - b.seq_index), [localSegments])
   const activeSegment = localSegments.find((segment) => segment.id === activeId) ?? null
+  activeSegmentRef.current = activeSegment
   const activeIndex = activeSegment ? ordered.findIndex((segment) => segment.id === activeSegment.id) : -1
   const prevSegment = activeIndex > 0 ? ordered[activeIndex - 1] : null
   const nextSegment = activeIndex >= 0 && activeIndex < ordered.length - 1 ? ordered[activeIndex + 1] : null
   const mediaDuration = project && project.duration > 0 ? project.duration : 0
-  const editedCount = localSegments.filter((segment) => segment.is_edited).length
   const snapEnabled = settings.snapEnabled !== false
-  const progress = localSegments.length ? Math.round((editedCount / localSegments.length) * 100) : 0
 
   const changeSnap = (next: boolean) => {
     const merged = { ...settings, snapEnabled: next }
@@ -254,25 +261,14 @@ export default function SubtitleEditor() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
-            <span className="rounded-md bg-[#eef8f3] px-2 py-0.5 text-[10px] font-medium text-[#3d8b6c]">字幕校对</span>
-            <h1 className="mt-2 break-words text-[15px] font-bold leading-6">{project.title}</h1>
+            <h1 className="break-words text-[15px] font-bold leading-6">{project.title}</h1>
             <p className="mt-1 text-[10px] text-muted">时长 {formatTime(mediaDuration, true)} · {localSegments.length} 句</p>
-
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-[10px] text-muted">
-                <span className="flex items-center gap-1"><CheckCircle2 size={11} className="text-mint" />已校对</span>
-                <span className="font-mono">{editedCount} / {localSegments.length}</span>
-              </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#eef0f5]">
-                <div className="h-full rounded-full bg-mint transition-all" style={{ width: `${progress}%` }} />
-              </div>
-              <p className="mt-1.5 text-[10px] text-muted">所有更改已保存在本地</p>
-            </div>
 
             <div className="mt-4 rounded-lg bg-[#f7f8fb] p-2.5">
               <p className="text-[10px] font-semibold text-muted">快捷键</p>
               <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
                 <li>Space 播放 / 暂停</li>
+                <li>Tab 重播当前句</li>
                 <li>← → 前后 1 秒，加 Shift 0.1 秒</li>
                 <li>Shift + 拖动标尺 框选练习区间</li>
                 <li>Ctrl + 滚轮 缩放时间轴</li>
