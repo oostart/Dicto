@@ -91,8 +91,6 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
         </section>
 
         <section className="space-y-3 rounded-xl border border-[#e8eaf0] p-4">
-          <Toggle label="盲听模式" description="隐藏单词长度提示，所有待输入词统一显示短横线。" checked={draft.blindMode} onChange={(blindMode) => setDraft({ ...draft, blindMode })} />
-          <div className="border-t border-[#eff0f4]" />
           <Toggle label="严格大小写" description="开启后，Hello 与 hello 将被视为不同拼写。" checked={draft.strictCase} onChange={(strictCase) => setDraft({ ...draft, strictCase })} />
         </section>
 

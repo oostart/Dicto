@@ -9,6 +9,18 @@ export function formatTime(seconds: number, withMillis = false) {
   return withMillis ? `${base}.${Math.floor((seconds % 1) * 10)}` : base
 }
 
+// 精确到 0.01 秒，用于校对页时间轴与检查器
+export function formatTimePrecise(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+  const head = hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}`
+    : String(minutes).padStart(2, '0')
+  return `${head}:${String(Math.floor(secs)).padStart(2, '0')}.${String(Math.floor((secs % 1) * 100)).padStart(2, '0')}`
+}
+
 export function formatRelativeDate(value?: string | null) {
   if (!value) return '尚未练习'
   const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`)

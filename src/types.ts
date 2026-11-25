@@ -35,7 +35,6 @@ export interface AppSettings {
   localModel: LocalWhisperModel
   playbackRate: number
   loopPause: number
-  blindMode: boolean
   strictCase: boolean
 }
 

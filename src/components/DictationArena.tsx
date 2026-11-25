@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Eye, Headphones, Keyboard, Lightbulb, Loader2, Maximize2, Minimize2, RotateCcw, Target } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Headphones, Keyboard, Lightbulb, Loader2, Maximize2, Minimize2, RotateCcw, Target } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
 import { tokenize } from '../utils/textMatcher'
@@ -415,7 +415,6 @@ export default function DictationArena() {
             <div className={`flex h-12 shrink-0 items-center justify-between px-6 ${immersive ? 'border-b border-white/10' : 'border-b border-[#eef0f4]'}`}>
               <div className={`flex items-center gap-2 text-xs font-semibold ${immersive ? 'text-white/85' : ''}`}><Headphones size={15} className="text-accent" />听音，默写你听到的内容</div>
               <div className="flex items-center gap-2">
-                {settings.blindMode && <span className={`flex items-center gap-1 rounded-md px-2 py-1 text-[10px] ${immersive ? 'bg-white/10 text-white/60' : 'bg-[#f0f2f7] text-muted'}`}><Eye size={11} />盲听模式</span>}
                 {errorCount > 0 && !immersive && <span className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-medium text-red-500">错误 {errorCount}</span>}
                 {ordered.length > 0 && <span className={`text-[10px] ${immersive ? 'text-white/50' : 'text-muted'}`}>第 {activeIndex + 1} / {ordered.length} 段</span>}
                 {!immersive && (

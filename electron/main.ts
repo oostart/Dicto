@@ -42,7 +42,6 @@ const defaultSettings: AppSettings = {
   localModel: 'small.en',
   playbackRate: 1,
   loopPause: 1,
-  blindMode: false,
   strictCase: false,
 }
 
@@ -137,7 +136,6 @@ function registerIpcHandlers() {
       localModel: settings.localModel === 'base.en' ? 'base.en' : 'small.en',
       playbackRate: [0.5, 0.75, 1, 1.25].includes(settings.playbackRate) ? settings.playbackRate : 1,
       loopPause: Math.min(3, Math.max(0, Number(settings.loopPause))),
-      blindMode: Boolean(settings.blindMode),
       strictCase: Boolean(settings.strictCase),
     }
     fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
