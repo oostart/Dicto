@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import { AlertTriangle, AudioLines, Captions, Loader2, Maximize2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
@@ -27,7 +27,6 @@ interface Props {
   onTimesChange: (id: number, start: number, end: number, persist: boolean) => void
 }
 
-const ZOOM_STEPS = [15, 20, 30, 40, 60, 80, 120, 160, 240]
 const DEFAULT_ZOOM = 40
 const ZOOM_MIN = 10
 const ZOOM_MAX = 400
@@ -68,7 +67,10 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const dragRef = useRef<DragState | null>(null)
   const lastDragAtRef = useRef(0)
   const stopAtRef = useRef<number | null>(null)
+  // offset 统一为「相对滚动视口左边」的像素位置；time 为锚点对应的媒体时间
   const zoomAnchorRef = useRef<{ time: number; offset: number } | null>(null)
+  // 连续滚轮在 React 重渲染前累计缩放值，避免多事件互相覆盖
+  const zoomTargetRef = useRef<number | null>(null)
   const setCurrentProject = useAppStore((state) => state.setCurrentProject)
 
   const [ready, setReady] = useState(false)
@@ -105,9 +107,6 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const activeSegment = segments.find((segment) => segment.id === activeId) ?? null
   const innerWidth = Math.max(1, duration * pxPerSec)
   const totalDuration = duration > 0 ? duration : project.duration
-  const regionCount = region
-    ? segments.filter((segment) => segment.end_time > region.start + 0.01 && segment.start_time < region.end - 0.01).length
-    : 0
 
   const ticks = useMemo(() => {
     let step = RULER_STEPS.find((value) => value * pxPerSec >= 72) ?? RULER_STEPS[RULER_STEPS.length - 1]
@@ -190,19 +189,26 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
 
-  // 缩放后按新容器宽度立即重绘，并在 Ctrl+滚轮缩放时保持鼠标下的时间点不动
+  // 缩放锚点：DOM 宽度更新后、绘制前同步调整滚动位置，避免先跳到旧位置再回正
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current
+    if (!viewport) return
+    const anchor = zoomAnchorRef.current
+    if (anchor) {
+      const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth)
+      viewport.scrollLeft = clamp(anchor.time * pxPerSec - anchor.offset, 0, maxScroll)
+      zoomAnchorRef.current = null
+    }
+    zoomTargetRef.current = pxPerSec
+  }, [pxPerSec])
+
+  // 缩放后按新容器宽度重绘波形（滚动位置已由上面的 layout effect 处理）
   useEffect(() => {
     if (!ready) return
     const frame = requestAnimationFrame(() => {
       const wavesurfer = wavesurferRef.current
       if (!wavesurfer || !wavesurfer.getDecodedData()) return
       wavesurfer.zoom(0)
-      const anchor = zoomAnchorRef.current
-      const viewport = scrollRef.current
-      if (anchor && viewport) {
-        viewport.scrollLeft = Math.max(0, anchor.time * pxPerSec - anchor.offset)
-        zoomAnchorRef.current = null
-      }
     })
     return () => cancelAnimationFrame(frame)
   }, [pxPerSec, ready])
@@ -298,18 +304,27 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const fitToViewport = () => {
     const viewport = scrollRef.current
     if (!viewport || totalDuration <= 0) return
-    setPxPerSec(clamp(Math.round(viewport.clientWidth / totalDuration), ZOOM_MIN, ZOOM_MAX))
+    const next = clamp(round2(viewport.clientWidth / totalDuration), ZOOM_MIN, ZOOM_MAX)
+    zoomAnchorRef.current = null
+    zoomTargetRef.current = next
+    setPxPerSec(next)
     viewport.scrollLeft = 0
   }
 
-  const zoomStep = (direction: 1 | -1) => {
-    if (direction > 0) {
-      const next = ZOOM_STEPS.find((value) => value > pxPerSec)
-      if (next) setPxPerSec(next)
-      return
-    }
-    const previous = [...ZOOM_STEPS].reverse().find((value) => value < pxPerSec)
-    if (previous) setPxPerSec(previous)
+  // 按钮缩放：以播放头为中心等比缩放；播放头不在视口内时缩放后落到视口中央
+  const zoomByPlayhead = (factor: number) => {
+    const viewport = scrollRef.current
+    const total = durationRef.current
+    if (!viewport || total <= 0) return
+    const pps = pxPerSecRef.current
+    const next = clamp(round2(pps * factor), ZOOM_MIN, ZOOM_MAX)
+    if (Math.abs(next - pps) < 0.01) return
+    const width = viewport.clientWidth
+    const playheadX = currentTimeRef.current * pps - viewport.scrollLeft
+    const offset = playheadX >= 0 && playheadX <= width ? playheadX : width / 2
+    zoomTargetRef.current = next
+    zoomAnchorRef.current = { time: currentTimeRef.current, offset }
+    setPxPerSec(next)
   }
 
   // Ctrl / Cmd + 滚轮缩放，普通滚轮横向滚动
@@ -319,17 +334,18 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
-        const rect = innerRef.current?.getBoundingClientRect()
-        if (!rect) return
-        const offset = event.clientX - rect.left
-        const anchorTime = clamp(offset / pxPerSecRef.current, 0, durationRef.current)
-        const next = clamp(
-          Math.round(pxPerSecRef.current * (event.deltaY < 0 ? 1.15 : 0.87)),
-          ZOOM_MIN,
-          ZOOM_MAX,
-        )
-        if (next === pxPerSecRef.current) return
-        zoomAnchorRef.current = { time: anchorTime, offset }
+        if (!event.deltaY) return
+        const pps = pxPerSecRef.current
+        const base = zoomTargetRef.current ?? pps
+        // 指数因子实现等比缩放，单次事件最多放大/缩小 2 倍
+        const factor = clamp(Math.exp(-event.deltaY * 0.0015), 0.5, 2)
+        const next = clamp(round2(base * factor), ZOOM_MIN, ZOOM_MAX)
+        if (next === base) return
+        const rect = viewport.getBoundingClientRect()
+        const offset = clamp(event.clientX - rect.left, 0, viewport.clientWidth)
+        const time = clamp((viewport.scrollLeft + offset) / pps, 0, durationRef.current)
+        zoomTargetRef.current = next
+        zoomAnchorRef.current = { time, offset }
         setPxPerSec(next)
         return
       }
@@ -653,7 +669,6 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
                 <span className="ml-1 rounded-md bg-[#f0f2ff] px-2 py-1 font-mono text-[10px] font-medium text-accent">
                   {formatTimePrecise(region.start)} — {formatTimePrecise(region.end)}
                 </span>
-                <span className="text-[10px] font-normal text-muted">{regionCount} 句</span>
               </>
             )}
           </div>
@@ -661,9 +676,9 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
             <span className="hidden text-[10px] text-muted lg:inline">Shift + 拖动标尺框选练习区间</span>
             <button className="icon-btn h-7 w-7" title="适应窗口" onClick={fitToViewport} disabled={!ready}><Maximize2 size={13} /></button>
             <div className="flex items-center rounded-lg bg-[#f2f3f7] p-0.5">
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!ready || pxPerSec <= ZOOM_STEPS[0]} onClick={() => zoomStep(-1)} title="缩小"><ZoomOut size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!ready || pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoomByPlayhead(0.8)} title="以播放头为中心缩小"><ZoomOut size={13} /></button>
               <span className="w-10 text-center font-mono text-[10px] font-semibold tabular-nums text-muted">{Math.round((pxPerSec / DEFAULT_ZOOM) * 100)}%</span>
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!ready || pxPerSec >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomStep(1)} title="放大"><ZoomIn size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!ready || pxPerSec >= ZOOM_MAX - 0.01} onClick={() => zoomByPlayhead(1.25)} title="以播放头为中心放大"><ZoomIn size={13} /></button>
             </div>
           </div>
         </div>
