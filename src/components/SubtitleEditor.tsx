@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Loader2, Play, Scissors, Target } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Scissors } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
 import type { Segment } from '../types'
@@ -312,14 +312,8 @@ export default function SubtitleEditor() {
             onTimesChange={(start, end, persist) => {
               if (activeSegment) commitTimes(activeSegment.id, start, end, persist)
             }}
-            onPlay={() => {
-              if (activeSegment) timelineRef.current?.playSpan(activeSegment.start_time, activeSegment.end_time)
-            }}
             onSplit={(cursor) => void splitActive(cursor)}
             onMerge={() => void mergeActive()}
-            onUseRegion={() => {
-              if (activeSegment) setRegion({ start: activeSegment.start_time, end: activeSegment.end_time })
-            }}
             onPrev={() => { if (prevSegment) selectSegment(prevSegment.id) }}
             onNext={() => { if (nextSegment) selectSegment(nextSegment.id) }}
           />
@@ -340,20 +334,17 @@ interface InspectorProps {
   error: string
   onSaveText: (text: string) => Promise<void>
   onTimesChange: (start: number, end: number, persist: boolean) => void
-  onPlay: () => void
   onSplit: (cursor?: number) => void
   onMerge: () => void
-  onUseRegion: () => void
   onPrev: () => void
   onNext: () => void
 }
 
 function SegmentInspector({
   segment, index, total, duration, gapPrev, gapNext, busy, error,
-  onSaveText, onTimesChange, onPlay, onSplit, onMerge, onUseRegion, onPrev, onNext,
+  onSaveText, onTimesChange, onSplit, onMerge, onPrev, onNext,
 }: InspectorProps) {
   const [text, setText] = useState(segment?.text ?? '')
-  const [saving, setSaving] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -374,12 +365,7 @@ function SegmentInspector({
       setText(segment.text)
       return
     }
-    setSaving(true)
-    try {
-      await onSaveText(next)
-    } finally {
-      setSaving(false)
-    }
+    await onSaveText(next)
   }
 
   if (!segment) {
@@ -428,13 +414,9 @@ function SegmentInspector({
             className="block w-full resize-none overflow-hidden rounded-lg bg-transparent px-2 py-1.5 text-[13px] leading-6 text-[#303b52] outline-none focus:bg-white focus:ring-1 focus:ring-accent"
           />
         </div>
-        <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-muted">
-          <span>
-            {saving
-              ? <span className="flex items-center gap-1 text-accent"><Loader2 size={11} className="animate-spin" />保存中</span>
-              : segment.is_edited ? <span className="text-[#4a9a79]">已校对</span> : 'AI 识别原文'}
-          </span>
-          <span>Ctrl + Enter 保存</span>
+        <div className="mt-1.5 grid grid-cols-2 gap-2">
+          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />光标处拆分</button>
+          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />合并下一句</button>
         </div>
 
         <div className="mt-4 rounded-xl bg-[#f7f8fb] p-3">
@@ -463,13 +445,6 @@ function SegmentInspector({
             <span>下一句间隔 {gapNext === null ? '—' : `${gapNext.toFixed(2)}s`}</span>
           </div>
           <p className="mt-2 text-[10px] leading-4 text-muted">按住时间左右拖动微调，双击输入数字</p>
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" onClick={(event) => { event.currentTarget.blur(); onPlay() }}><Play size={13} />试听此句</button>
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" onClick={(event) => { event.currentTarget.blur(); onUseRegion() }}><Target size={13} />设为练习区间</button>
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />光标处拆分</button>
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />合并下一句</button>
         </div>
       </div>
     </div>
