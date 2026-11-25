@@ -79,6 +79,8 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const zoomFrameRef = useRef<number | null>(null)
   // 整段音频的全局峰值，保证多块 canvas 的包络振幅一致
   const peakRef = useRef(0)
+  // 初始自适应缩放是否已应用，避免 ready 时重复触发一次重排
+  const initialFitRef = useRef(false)
   const setCurrentProject = useAppStore((state) => state.setCurrentProject)
 
   const [ready, setReady] = useState(false)
@@ -86,6 +88,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(project.duration)
   const [pxPerSec, setPxPerSec] = useState(DEFAULT_ZOOM)
+  const [layoutReady, setLayoutReady] = useState(false)
   const [audioHeight, setAudioHeight] = useState(MIN_AUDIO_HEIGHT)
   const [dragging, setDragging] = useState(false)
   const [useOriginal, setUseOriginal] = useState(Boolean(project.source_url))
@@ -157,8 +160,22 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     return { step, list }
   }, [pxPerSec, totalDuration])
 
+  // 首帧绘制前确定初始缩放：避免先按默认 40px/s 渲染、ready 后再跳到自适应比例
+  useLayoutEffect(() => {
+    if (!initialFitRef.current) {
+      const total = project.duration
+      const width = scrollRef.current?.clientWidth ?? 0
+      if (total > 0 && width > 0) {
+        setPxPerSec(clamp(Math.round(width / total), 15, 120))
+        initialFitRef.current = true
+      }
+    }
+    setLayoutReady(true)
+  }, [])
+
   // 创建 WaveSurfer：视频元素同时作为媒体源，波形容器宽度由时间轴内容宽度决定
   useEffect(() => {
+    if (!layoutReady) return
     if (!waveRef.current || !videoRef.current || !mediaUrl) return
     setReady(false)
     setLoadError('')
@@ -211,12 +228,16 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         }
       }
       peakRef.current = peak || 1
-      setDuration(total)
+      setDuration((current) => (Math.abs(current - total) < 0.05 ? current : total))
       setReady(true)
       wavesurfer.setPlaybackRate(playbackRateRef.current, true)
-      const viewportWidth = scrollRef.current?.clientWidth ?? 0
-      if (total > 0 && viewportWidth > 0) {
-        setPxPerSec(clamp(Math.round(viewportWidth / total), 15, 120))
+      // 兜底：首帧前没拿到视口宽度（如窗口尚未布局）时，等 ready 后再自适应
+      if (!initialFitRef.current && total > 0) {
+        const viewportWidth = scrollRef.current?.clientWidth ?? 0
+        if (viewportWidth > 0) {
+          setPxPerSec(clamp(Math.round(viewportWidth / total), 15, 120))
+          initialFitRef.current = true
+        }
       }
     })
     wavesurfer.on('play', () => setPlaying(true))
@@ -234,7 +255,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
       wavesurfer.destroy()
       wavesurferRef.current = null
     }
-  }, [project.id, mediaUrl])
+  }, [project.id, mediaUrl, layoutReady])
 
   useEffect(() => {
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
