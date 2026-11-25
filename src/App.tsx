@@ -29,8 +29,8 @@ export default function App() {
     <div className="flex h-full flex-col bg-canvas">
       <header className="title-bar-drag flex h-10 shrink-0 items-center justify-between border-b border-[#e7e9ef] bg-white/90 pl-4 backdrop-blur">
         <div className="flex items-center gap-2.5">
-          <img src={logo} alt="声写" className="h-5 w-5 shrink-0 object-contain" />
-          <span className="text-xs font-bold tracking-[.12em] text-ink">声写</span>
+          <img src={logo} alt="Dicto" className="h-5 w-5 shrink-0 object-contain" />
+          <span className="text-xs font-bold tracking-[.12em] text-ink">Dicto</span>
           <span className="text-[10px] tracking-[.12em] text-[#a1a7b5]">LISTEN & WRITE</span>
         </div>
         <div className="title-bar-no-drag flex h-full items-center">
@@ -44,7 +44,7 @@ export default function App() {
       <main className="min-h-0 flex-1">
         {loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-4">
-            <img src={logo} alt="声写" className="h-12 w-12 animate-pulse object-contain" />
+            <img src={logo} alt="Dicto" className="h-12 w-12 animate-pulse object-contain" />
             <p className="text-sm text-muted">正在打开你的本地练习库…</p>
           </div>
         ) : bootError ? (

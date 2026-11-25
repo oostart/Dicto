@@ -53,7 +53,7 @@ export function closeDatabase() {
   try {
     db?.close()
   } catch (error) {
-    console.warn('[声写] 关闭数据库失败：', error)
+    console.warn('[Dicto] 关闭数据库失败：', error)
   }
   dataDir = ''
 }
@@ -139,7 +139,7 @@ function writeProjectSnapshot(projectId: string) {
     fs.writeFileSync(temp, JSON.stringify(payload, null, 2), 'utf8')
     fs.renameSync(temp, target)
   } catch (error) {
-    console.warn('[声写] 写入项目快照失败：', error)
+    console.warn('[Dicto] 写入项目快照失败：', error)
   }
 }
 
@@ -155,7 +155,7 @@ export function migrateProjectFolders() {
   try {
     fs.mkdirSync(projectsDir, { recursive: true })
   } catch (error) {
-    console.warn('[声写] 无法创建 projects 目录：', error)
+    console.warn('[Dicto] 无法创建 projects 目录：', error)
     return
   }
 
@@ -182,7 +182,7 @@ export function migrateProjectFolders() {
 
       writeProjectSnapshot(project.id)
     } catch (error) {
-      console.warn(`[声写] 项目目录迁移失败（${project.id}）：`, error)
+      console.warn(`[Dicto] 项目目录迁移失败（${project.id}）：`, error)
     }
   }
 

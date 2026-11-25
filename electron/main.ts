@@ -44,8 +44,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'local-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ])
 
-// 打包后固定应用名，保证 userData 落在 %APPDATA%\声写 而不是 package.json 的英文 name
-if (app.isPackaged) app.setName('声写')
+// 打包后固定应用名，保证 userData 落在 %APPDATA%\Dicto 而不是 package.json 的 name
+if (app.isPackaged) app.setName('Dicto')
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL
 let mainWindow: BrowserWindow | null = null
@@ -183,7 +183,7 @@ async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: strin
     try {
       initDatabase(from)
     } catch (reopenError) {
-      console.error('[声写] 回滚时重新打开旧数据库失败：', reopenError)
+      console.error('[Dicto] 回滚时重新打开旧数据库失败：', reopenError)
     }
     throw error
   }
@@ -239,7 +239,7 @@ function registerIpcHandlers() {
     const hasSource = Boolean(project.source_path) && fs.existsSync(project.source_path)
     const sourceKind: 'video' | 'audio' = /\.(mp4|mkv|mov|m4v|webm)$/i.test(project.source_path) ? 'video' : 'audio'
     const defaultPath = path.join(app.getPath('downloads'), `${safeFileName(project.title) || '分享包'}.lwpack`)
-    const options = { title: '导出分享包', defaultPath, filters: [{ name: '声写分享包', extensions: ['lwpack'] }] }
+    const options = { title: '导出分享包', defaultPath, filters: [{ name: 'Dicto 分享包', extensions: ['lwpack'] }] }
     const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return { canceled: true }
 
@@ -264,7 +264,7 @@ function registerIpcHandlers() {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: '打开分享包',
       properties: ['openFile'],
-      filters: [{ name: '声写分享包', extensions: ['lwpack'] }],
+      filters: [{ name: 'Dicto 分享包', extensions: ['lwpack'] }],
     })
     if (result.canceled || !result.filePaths[0]) return null
     return buildPackPreview(result.filePaths[0], listProjects().map((project) => project.title))
@@ -390,13 +390,13 @@ function createWindow() {
 app.whenReady().then(() => {
   const resolved = resolveDataDir()
   if (resolved.fallbackFrom) {
-    console.warn(`[声写] 自定义数据目录不可用，已回退默认位置：${resolved.fallbackFrom}`)
+    console.warn(`[Dicto] 自定义数据目录不可用，已回退默认位置：${resolved.fallbackFrom}`)
   }
   dataDir = resolved.dir
   dataDirCustom = resolved.custom
   projectsDir = path.join(dataDir, 'projects')
   configPath = path.join(dataDir, 'config.json')
-  console.info(`[声写] 本地数据目录：${dataDir}`)
+  console.info(`[Dicto] 本地数据目录：${dataDir}`)
   fs.mkdirSync(projectsDir, { recursive: true })
   if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
   initDatabase(dataDir)

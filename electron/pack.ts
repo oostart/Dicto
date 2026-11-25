@@ -38,8 +38,8 @@ function readPackManifest(packPath: string): { manifest: PackManifest; blobOffse
   try {
     const head = Buffer.alloc(9)
     fs.readSync(fd, head, 0, 9, 0)
-    if (head.toString('ascii', 0, 4) !== MAGIC) throw new Error('不是有效的声写分享包')
-    if (head[4] > PACK_VERSION) throw new Error('分享包版本过新，请升级声写')
+    if (head.toString('ascii', 0, 4) !== MAGIC) throw new Error('不是有效的 Dicto 分享包')
+    if (head[4] > PACK_VERSION) throw new Error('分享包版本过新，请升级 Dicto')
     const headerLength = head.readUInt32BE(5)
     if (headerLength <= 0 || headerLength > MAX_HEADER_BYTES || 9 + headerLength > stat.size) throw new Error('分享包已损坏')
     const header = Buffer.alloc(headerLength)
