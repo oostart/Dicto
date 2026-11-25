@@ -43,6 +43,7 @@ const defaultSettings: AppSettings = {
   playbackRate: 1,
   loopPause: 1,
   strictCase: false,
+  snapEnabled: true,
 }
 
 function getSettings(): AppSettings {
@@ -137,6 +138,7 @@ function registerIpcHandlers() {
       playbackRate: [0.5, 0.75, 1, 1.25].includes(settings.playbackRate) ? settings.playbackRate : 1,
       loopPause: Math.min(3, Math.max(0, Number(settings.loopPause))),
       strictCase: Boolean(settings.strictCase),
+      snapEnabled: settings.snapEnabled !== false,
     }
     fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
   })

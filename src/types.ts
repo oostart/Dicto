@@ -36,6 +36,7 @@ export interface AppSettings {
   playbackRate: number
   loopPause: number
   strictCase: boolean
+  snapEnabled: boolean
 }
 
 export interface PracticeLog {

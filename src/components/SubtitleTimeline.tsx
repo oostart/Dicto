@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import WaveSurfer from 'wavesurfer.js'
-import { AlertTriangle, AudioLines, Captions, Loader2, Maximize2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
+import { AlertTriangle, AudioLines, Captions, Loader2, Magnet, Maximize2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
 import { clamp, formatTime, formatTimePrecise } from '../utils/format'
 import { useAppStore } from '../stores/useAppStore'
@@ -22,6 +22,8 @@ interface Props {
   region: Region | null
   playbackRate: number
   onPlaybackRateChange: (rate: number) => void
+  snapEnabled: boolean
+  onSnapEnabledChange: (enabled: boolean) => void
   onActivate: (id: number) => void
   onRegionChange: (region: Region, persist: boolean) => void
   onTimesChange: (id: number, start: number, end: number, persist: boolean) => void
@@ -119,7 +121,7 @@ type DragState =
 const round2 = (value: number) => Math.round(value * 100) / 100
 
 const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function SubtitleTimeline(
-  { project, segments, activeId, region, playbackRate, onPlaybackRateChange, onActivate, onRegionChange, onTimesChange },
+  { project, segments, activeId, region, playbackRate, onPlaybackRateChange, snapEnabled, onSnapEnabledChange, onActivate, onRegionChange, onTimesChange },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -164,6 +166,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const segmentsRef = useRef(segments)
   const regionRef = useRef(region)
   const playbackRateRef = useRef(playbackRate)
+  const snapEnabledRef = useRef(snapEnabled)
   const callbacksRef = useRef({ onActivate, onRegionChange, onTimesChange })
   readyRef.current = ready
   durationRef.current = duration
@@ -173,6 +176,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   segmentsRef.current = segments
   regionRef.current = region
   playbackRateRef.current = playbackRate
+  snapEnabledRef.current = snapEnabled
   callbacksRef.current = { onActivate, onRegionChange, onTimesChange }
 
   // 滚轮高频事件合并到每帧最多一次状态更新
@@ -196,6 +200,15 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   const activeSegment = segments.find((segment) => segment.id === activeId) ?? null
   const innerWidth = Math.max(1, duration * pxPerSec)
   const totalDuration = duration > 0 ? duration : project.duration
+
+  // 视频画面上的字幕：跟随播放头所在句，落在句间空白时不显示
+  const orderedSegments = useMemo(
+    () => [...segments].sort((a, b) => a.seq_index - b.seq_index),
+    [segments],
+  )
+  const captionText = canShowVideo
+    ? orderedSegments.find((segment) => currentTime >= segment.start_time && currentTime < segment.end_time)?.text ?? ''
+    : ''
 
   const ticks = useMemo(() => {
     let step = RULER_STEPS.find((value) => value * pxPerSec >= 72) ?? RULER_STEPS[RULER_STEPS.length - 1]
@@ -570,6 +583,8 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
       const maxEnd = Math.min(next ? next.start_time : total, total)
       const playhead = currentTimeRef.current
       const candidates = [playhead, 0, total, prev?.end_time, next?.start_time].filter((value): value is number => typeof value === 'number')
+      // 吸附开关关闭时完全跟随鼠标，仍保留相邻句不重叠的硬约束
+      const snap = (value: number) => (snapEnabledRef.current ? snapTime(value, candidates, pps) : value)
 
       let start = drag.originStart
       let end = drag.originEnd
@@ -578,17 +593,17 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         const span = drag.originEnd - drag.originStart
         const lower = minStart
         const upper = maxEnd - span
-        start = snapTime(drag.originStart + dx, candidates, pps)
+        start = snap(drag.originStart + dx)
         start = upper >= lower ? clamp(start, lower, upper) : drag.originStart
         end = start + span
       } else if (drag.kind === 'block-left') {
         const upper = drag.originEnd - MIN_SPAN
-        start = snapTime(drag.originStart + dx, candidates, pps)
+        start = snap(drag.originStart + dx)
         start = upper >= minStart ? clamp(start, minStart, upper) : drag.originStart
         end = drag.originEnd
       } else {
         const lower = drag.originStart + MIN_SPAN
-        end = snapTime(drag.originEnd + dx, candidates, pps)
+        end = snap(drag.originEnd + dx)
         end = maxEnd >= lower ? clamp(end, lower, maxEnd) : drag.originEnd
         start = drag.originStart
       }
@@ -710,7 +725,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
 
   return (
     <>
-      <section className="panel col-start-1 row-start-1 flex h-full min-h-0 flex-col overflow-hidden">
+      <section className="panel col-start-2 row-start-1 flex h-full min-h-0 flex-col overflow-hidden">
         <div className="relative flex min-h-0 flex-1 items-center justify-center bg-[#111728]">
           {project.source_path && project.source_exists === false && (
             <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 bg-amber-50/95 px-4 py-2 text-xs text-amber-800">
@@ -757,6 +772,16 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
             </div>
           )}
           {loadError && <div className="absolute inset-0 flex items-center justify-center bg-[#0b1020]/80 px-6 text-center text-xs text-red-300">{loadError}</div>}
+          {captionText && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-[6%] z-10 flex justify-center px-6">
+              <p
+                className="max-w-[86%] rounded-md bg-black/45 px-3 py-1.5 text-center font-medium leading-snug text-white/95"
+                style={{ fontSize: 'clamp(13px, 1.35vw, 20px)', textShadow: '0 1px 3px rgba(0,0,0,.55)' }}
+              >
+                {captionText}
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center justify-between border-t border-[#eef0f4] px-4 py-2.5">
@@ -792,7 +817,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         </div>
       </section>
 
-      <section className="panel col-span-2 row-start-2 flex h-full min-h-0 flex-col overflow-hidden">
+      <section className="panel col-span-3 row-start-2 flex h-full min-h-0 flex-col overflow-hidden">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#eceef3] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[#5e687e]">
             <Captions size={15} className="text-accent" />
@@ -807,7 +832,22 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
             )}
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden text-[10px] text-muted lg:inline">Shift + 拖动标尺框选练习区间</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={snapEnabled}
+              onClick={(event) => { event.currentTarget.blur(); onSnapEnabledChange(!snapEnabled) }}
+              title="拖动字幕块时自动吸附到播放头与相邻句边界"
+              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
+                snapEnabled ? 'border-accent/40 bg-[#f0f2ff] text-accent' : 'border-[#e3e6ec] bg-white text-muted hover:text-ink'
+              }`}
+            >
+              <Magnet size={12} />
+              吸附
+              <span className={`relative h-3.5 w-6 rounded-full transition ${snapEnabled ? 'bg-accent' : 'bg-[#d9dde5]'}`}>
+                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow-sm transition ${snapEnabled ? 'left-3' : 'left-0.5'}`} />
+              </span>
+            </button>
             <button className="icon-btn h-7 w-7" title="适应窗口" onClick={fitToViewport} disabled={!ready}><Maximize2 size={13} /></button>
             <div className="flex items-center rounded-lg bg-[#f2f3f7] p-0.5">
               <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!ready || pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoomByPlayhead(0.8)} title="以播放头为中心缩小"><ZoomOut size={13} /></button>

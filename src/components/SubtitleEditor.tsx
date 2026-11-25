@@ -3,13 +3,14 @@ import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Combine, ListChecks
 import { useAppStore } from '../stores/useAppStore'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
 import type { Segment } from '../types'
-import { clamp, formatTimePrecise, parseTimeInput } from '../utils/format'
+import { clamp, formatTime, formatTimePrecise, parseTimeInput } from '../utils/format'
 
 const MIN_SPAN = 0.1
-const TOP_ROW_HEIGHT = 344
+const ROW1_MIN = 300
+const ROW1_MAX = 420
 
 export default function SubtitleEditor() {
-  const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings } = useAppStore()
+  const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
   const persistedTimesRef = useRef<Map<number, { start: number; end: number }>>(new Map())
   const [localSegments, setLocalSegments] = useState<Segment[]>(segments)
@@ -85,6 +86,14 @@ export default function SubtitleEditor() {
   const nextSegment = activeIndex >= 0 && activeIndex < ordered.length - 1 ? ordered[activeIndex + 1] : null
   const mediaDuration = project && project.duration > 0 ? project.duration : 0
   const editedCount = localSegments.filter((segment) => segment.is_edited).length
+  const snapEnabled = settings.snapEnabled !== false
+  const progress = localSegments.length ? Math.round((editedCount / localSegments.length) * 100) : 0
+
+  const changeSnap = (next: boolean) => {
+    const merged = { ...settings, snapEnabled: next }
+    setSettings(merged)
+    void window.api.saveSettings(merged)
+  }
 
   // 时间轴与检查器共用的时间提交：先按相邻句约束 clamp，再决定是否落库
   const commitTimes = (id: number, start: number, end: number, persist: boolean) => {
@@ -229,73 +238,97 @@ export default function SubtitleEditor() {
   if (!project) return null
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-[#e5e8ef] bg-white px-7">
-        <div className="flex min-w-0 items-center gap-4">
-          <button className="icon-btn -ml-2" onClick={goLibrary}><ArrowLeft size={19} /></button>
-          <div className="h-7 w-px bg-[#e6e8ee]" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-[15px] font-bold">{project.title}</h1>
-              <span className="rounded-md bg-[#eef8f3] px-2 py-0.5 text-[10px] font-medium text-[#3d8b6c]">字幕校对</span>
-            </div>
-            <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted"><CheckCircle2 size={12} className="text-mint" />已校对 {editedCount} / {segments.length} 句 · 所有更改已保存在本地</p>
+    <div className="h-full overflow-hidden p-5">
+      <div
+        className="mx-auto grid h-full min-h-0 max-w-[1480px] gap-4"
+        style={{
+          gridTemplateColumns: 'clamp(200px, 17vw, 236px) minmax(0, 1fr) 336px',
+          // 小窗口下压缩顶部预览/属性区，保证时间轴的最小可用高度（含应用标题栏 40px）
+          gridTemplateRows: `clamp(${ROW1_MIN}px, 44vh, ${ROW1_MAX}px) minmax(0, 1fr)`,
+        }}
+      >
+        <aside className="panel col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden">
+          <div className="flex shrink-0 items-center gap-1.5 border-b border-[#eceef3] px-2.5 py-2">
+            <button className="icon-btn -ml-1 h-8 w-8" onClick={goLibrary} title="返回练习库"><ArrowLeft size={17} /></button>
+            <span className="text-[10px] font-medium text-muted">返回练习库</span>
           </div>
-        </div>
-        <button className="btn-accent" disabled={!segments.length || !region} onClick={() => void startPractice()}>
-          确认并开始练习<ChevronRight size={17} />
-        </button>
-      </header>
 
-      <div className="min-h-0 flex-1 overflow-hidden p-5">
-        <div
-          className="mx-auto grid h-full min-h-0 max-w-[1480px] gap-4"
-          style={{
-            gridTemplateColumns: 'minmax(0, 1fr) 336px',
-            // 小窗口下压缩顶部预览/属性区，保证时间轴的最小可用高度（含应用标题栏 40px）
-            gridTemplateRows: `clamp(280px, 40vh, ${TOP_ROW_HEIGHT}px) minmax(0, 1fr)`,
-          }}
-        >
-          <SubtitleTimeline
-            ref={timelineRef}
-            project={project}
-            segments={localSegments}
-            activeId={activeId}
-            region={region}
-            playbackRate={playbackRate}
-            onPlaybackRateChange={setPlaybackRate}
-            onActivate={selectSegment}
-            onRegionChange={(next, persist) => setRegion(next, persist)}
-            onTimesChange={commitTimes}
+          <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+            <span className="rounded-md bg-[#eef8f3] px-2 py-0.5 text-[10px] font-medium text-[#3d8b6c]">字幕校对</span>
+            <h1 className="mt-2 break-words text-[15px] font-bold leading-6">{project.title}</h1>
+            <p className="mt-1 text-[10px] text-muted">时长 {formatTime(mediaDuration, true)} · {localSegments.length} 句</p>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[10px] text-muted">
+                <span className="flex items-center gap-1"><CheckCircle2 size={11} className="text-mint" />已校对</span>
+                <span className="font-mono">{editedCount} / {localSegments.length}</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#eef0f5]">
+                <div className="h-full rounded-full bg-mint transition-all" style={{ width: `${progress}%` }} />
+              </div>
+              <p className="mt-1.5 text-[10px] text-muted">所有更改已保存在本地</p>
+            </div>
+
+            <div className="mt-4 rounded-lg bg-[#f7f8fb] p-2.5">
+              <p className="text-[10px] font-semibold text-muted">快捷键</p>
+              <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
+                <li>Space 播放 / 暂停</li>
+                <li>← → 前后 1 秒，加 Shift 0.1 秒</li>
+                <li>Shift + 拖动标尺 框选练习区间</li>
+                <li>Ctrl + 滚轮 缩放时间轴</li>
+                <li>双击字幕块 试听此句</li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="shrink-0 border-t border-[#eceef3] p-3">
+            <button className="btn-accent w-full" disabled={!segments.length || !region} onClick={() => void startPractice()}>
+              确认并开始练习<ChevronRight size={17} />
+            </button>
+          </div>
+        </aside>
+
+        <SubtitleTimeline
+          ref={timelineRef}
+          project={project}
+          segments={localSegments}
+          activeId={activeId}
+          region={region}
+          playbackRate={playbackRate}
+          onPlaybackRateChange={setPlaybackRate}
+          snapEnabled={snapEnabled}
+          onSnapEnabledChange={changeSnap}
+          onActivate={selectSegment}
+          onRegionChange={(next, persist) => setRegion(next, persist)}
+          onTimesChange={commitTimes}
+        />
+
+        <aside className="panel col-start-3 row-start-1 flex min-h-0 flex-col overflow-hidden">
+          <SegmentInspector
+            segment={activeSegment}
+            index={activeIndex}
+            total={ordered.length}
+            duration={mediaDuration}
+            gapPrev={activeSegment && prevSegment ? activeSegment.start_time - prevSegment.end_time : null}
+            gapNext={activeSegment && nextSegment ? nextSegment.start_time - activeSegment.end_time : null}
+            busy={busy}
+            error={error}
+            onSaveText={saveText}
+            onTimesChange={(start, end, persist) => {
+              if (activeSegment) commitTimes(activeSegment.id, start, end, persist)
+            }}
+            onPlay={() => {
+              if (activeSegment) timelineRef.current?.playSpan(activeSegment.start_time, activeSegment.end_time)
+            }}
+            onSplit={(cursor) => void splitActive(cursor)}
+            onMerge={() => void mergeActive()}
+            onUseRegion={() => {
+              if (activeSegment) setRegion({ start: activeSegment.start_time, end: activeSegment.end_time })
+            }}
+            onPrev={() => { if (prevSegment) selectSegment(prevSegment.id) }}
+            onNext={() => { if (nextSegment) selectSegment(nextSegment.id) }}
           />
-
-          <aside className="panel col-start-2 row-start-1 flex min-h-0 flex-col overflow-hidden">
-            <SegmentInspector
-              segment={activeSegment}
-              index={activeIndex}
-              total={ordered.length}
-              duration={mediaDuration}
-              gapPrev={activeSegment && prevSegment ? activeSegment.start_time - prevSegment.end_time : null}
-              gapNext={activeSegment && nextSegment ? nextSegment.start_time - activeSegment.end_time : null}
-              busy={busy}
-              error={error}
-              onSaveText={saveText}
-              onTimesChange={(start, end, persist) => {
-                if (activeSegment) commitTimes(activeSegment.id, start, end, persist)
-              }}
-              onPlay={() => {
-                if (activeSegment) timelineRef.current?.playSpan(activeSegment.start_time, activeSegment.end_time)
-              }}
-              onSplit={(cursor) => void splitActive(cursor)}
-              onMerge={() => void mergeActive()}
-              onUseRegion={() => {
-                if (activeSegment) setRegion({ start: activeSegment.start_time, end: activeSegment.end_time })
-              }}
-              onPrev={() => { if (prevSegment) selectSegment(prevSegment.id) }}
-              onNext={() => { if (nextSegment) selectSegment(nextSegment.id) }}
-            />
-          </aside>
-        </div>
+        </aside>
       </div>
     </div>
   )
