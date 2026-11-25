@@ -12,6 +12,7 @@ import {
   listProjects,
   listSegments,
   mergeSegment,
+  migrateProjectFolders,
   recordPractice,
   saveRegion,
   splitSegment,
@@ -20,7 +21,8 @@ import {
   updateSourcePath,
 } from './db'
 import { extractAudio } from './media'
-import { buildPackPreview, exportPack, importPack, safeFileName } from './pack'
+import { buildPackPreview, exportPack, importPack } from './pack'
+import { projectFolderName, projectFolderRelPath, safeFileName } from './paths'
 import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
 import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project } from '../src/types'
@@ -32,7 +34,7 @@ protocol.registerSchemesAsPrivileged([
 const isDev = !!process.env.ELECTRON_RENDERER_URL
 let mainWindow: BrowserWindow | null = null
 let dataDir = ''
-let mediaDir = ''
+let projectsDir = ''
 let configPath = ''
 
 const defaultSettings: AppSettings = {
@@ -41,7 +43,6 @@ const defaultSettings: AppSettings = {
   qwenApiKey: '',
   localModel: 'small.en',
   playbackRate: 1,
-  loopPause: 1,
   strictCase: false,
   snapEnabled: true,
 }
@@ -110,8 +111,9 @@ function registerIpcHandlers() {
     return project ? decorateProject(project) : null
   })
   ipcMain.handle('projects:delete', (_event, id: string) => {
+    const project = getProject(id)
     deleteProject(id)
-    fs.rmSync(path.join(mediaDir, id), { recursive: true, force: true })
+    if (project) fs.rmSync(path.dirname(path.join(dataDir, project.audio_path)), { recursive: true, force: true })
   })
   ipcMain.handle('projects:save-region', (_event, id: string, start: number, end: number) => {
     saveRegion(id, start, Math.max(start, end))
@@ -136,7 +138,6 @@ function registerIpcHandlers() {
       qwenApiKey: settings.qwenApiKey.trim(),
       localModel: settings.localModel === 'base.en' ? 'base.en' : 'small.en',
       playbackRate: [0.5, 0.75, 1, 1.25].includes(settings.playbackRate) ? settings.playbackRate : 1,
-      loopPause: Math.min(3, Math.max(0, Number(settings.loopPause))),
       strictCase: Boolean(settings.strictCase),
       snapEnabled: settings.snapEnabled !== false,
     }
@@ -212,9 +213,11 @@ function registerIpcHandlers() {
       : `${providerName} 正在识别语音并对齐时间轴…`
 
     const id = randomUUID()
-    const projectMediaDir = path.join(mediaDir, id)
+    const finalTitle = title.trim() || path.basename(sourcePath, path.extname(sourcePath))
+    const folderName = projectFolderName(finalTitle, id)
+    const projectMediaDir = path.join(projectsDir, folderName)
     const audioPath = path.join(projectMediaDir, 'audio.wav')
-    const relativeAudioPath = path.join('media', id, 'audio.wav')
+    const relativeAudioPath = projectFolderRelPath(finalTitle, id)
     const sendProgress = (progress: ImportProgress) => {
       if (!event.sender.isDestroyed()) event.sender.send('import:progress', progress)
     }
@@ -230,7 +233,7 @@ function registerIpcHandlers() {
       })
       sendProgress({ stage: 'save', progress: 97, message: '正在写入本地数据库…' })
       duration = Math.max(duration, ...segments.map((segment) => segment.end))
-      createProject({ id, title: title.trim() || path.basename(sourcePath, path.extname(sourcePath)), source_path: sourcePath, audio_path: relativeAudioPath, duration })
+      createProject({ id, title: finalTitle, source_path: sourcePath, audio_path: relativeAudioPath, duration })
       insertSegments(id, segments.map((segment) => ({ start_time: segment.start, end_time: segment.end, text: segment.text })))
       sendProgress({ stage: 'save', progress: 100, message: '导入完成' })
       return decorateProject(getProject(id)!)
@@ -250,6 +253,11 @@ function registerIpcHandlers() {
   ipcMain.on('window:set-fullscreen', (_event, on: boolean) => {
     if (!mainWindow) return
     if (mainWindow.isFullScreen() !== Boolean(on)) mainWindow.setFullScreen(Boolean(on))
+  })
+  ipcMain.handle('app:open-data-dir', async () => {
+    if (!dataDir) return
+    const error = await shell.openPath(dataDir)
+    if (error) throw new Error(error)
   })
 }
 
@@ -284,11 +292,13 @@ app.whenReady().then(() => {
   const rootDir = app.isPackaged && !isDev ? path.dirname(app.getPath('exe')) : (process.env.LISTENWRITE_PROJECT_ROOT || process.cwd())
   console.info(`[声写] 本地数据目录：${path.join(rootDir, 'data')}`)
   dataDir = path.join(rootDir, 'data')
-  mediaDir = path.join(dataDir, 'media')
+  projectsDir = path.join(dataDir, 'projects')
   configPath = path.join(dataDir, 'config.json')
-  fs.mkdirSync(mediaDir, { recursive: true })
+  fs.mkdirSync(projectsDir, { recursive: true })
   if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
   initDatabase(dataDir)
+  // 旧版本把项目放在 data/media/{UUID}，启动时自动迁移到可读目录名
+  migrateProjectFolders()
 
   protocol.handle('local-media', async (request) => {
     const encodedPath = new URL(request.url).pathname.slice(1)

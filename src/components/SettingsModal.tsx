@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { AudioLines, Check, Cpu, Eye, EyeOff, HardDrive, KeyRound, Loader2 } from 'lucide-react'
+import { AudioLines, Check, Cpu, Eye, EyeOff, FolderOpen, HardDrive, KeyRound, Loader2 } from 'lucide-react'
 import Modal from './Modal'
 import { useAppStore } from '../stores/useAppStore'
+import { PLAYBACK_RATES } from '../utils/playback'
 import type { AppSettings } from '../types'
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -74,19 +75,12 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           </section>
         )}
 
-        <section className="grid grid-cols-2 gap-5">
-          <div>
-            <label className="mb-2 block text-sm font-semibold">默认播放倍速</label>
-            <div className="grid grid-cols-2 gap-2">
-              {[0.5, 0.75, 1, 1.25].map((rate) => (
-                <button key={rate} onClick={() => setDraft({ ...draft, playbackRate: rate })} className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${draft.playbackRate === rate ? 'border-accent bg-[#f0f2ff] text-accent' : 'border-[#e4e7ed] text-muted hover:text-ink'}`}>{rate}x</button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="mb-2 flex items-center justify-between"><label className="text-sm font-semibold">循环停顿</label><span className="text-xs font-bold text-accent">{draft.loopPause.toFixed(1)} 秒</span></div>
-            <input type="range" min="0" max="3" step="0.5" value={draft.loopPause} onChange={(event) => setDraft({ ...draft, loopPause: Number(event.target.value) })} className="mt-4 w-full" />
-            <div className="mt-2 flex justify-between text-[10px] text-muted"><span>无缝</span><span>3 秒</span></div>
+        <section>
+          <label className="mb-2 block text-sm font-semibold">默认播放倍速</label>
+          <div className="grid grid-cols-4 gap-2">
+            {PLAYBACK_RATES.map((rate) => (
+              <button key={rate} onClick={() => setDraft({ ...draft, playbackRate: rate })} className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${draft.playbackRate === rate ? 'border-accent bg-[#f0f2ff] text-accent' : 'border-[#e4e7ed] text-muted hover:text-ink'}`}>{rate}x</button>
+            ))}
           </div>
         </section>
 
@@ -94,7 +88,13 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           <Toggle label="严格大小写" description="开启后，Hello 与 hello 将被视为不同拼写。" checked={draft.strictCase} onChange={(strictCase) => setDraft({ ...draft, strictCase })} />
         </section>
 
-        <div className="flex items-center gap-2 rounded-xl bg-[#f3f7f5] px-4 py-3 text-xs text-[#52806d]"><HardDrive size={15} /> 数据库、配置与音频缓存均支持整包迁移备份</div>
+        <section className="flex items-center justify-between gap-4 rounded-xl bg-[#f3f7f5] px-4 py-3">
+          <div className="min-w-0 text-[#52806d]">
+            <p className="flex items-center gap-1.5 text-xs font-semibold"><HardDrive size={15} />本地数据目录</p>
+            <p className="mt-1 text-[10px] leading-4">data/config.json · database.sqlite · projects/（每个材料一个文件夹，含 audio.wav 与 project.json）</p>
+          </div>
+          <button className="btn-secondary shrink-0 px-3 py-2 text-xs" onClick={() => void window.api.openDataDir()}><FolderOpen size={14} />打开数据目录</button>
+        </section>
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{error}</p>}
       </div>
       <footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4">

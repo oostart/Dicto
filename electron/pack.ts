@@ -5,6 +5,7 @@ import path from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { PackEntry, PackManifest, PackMediaInfo, PackPreview, Project, Segment } from '../src/types'
 import { createProject, deleteProject, insertSegments, saveRegion } from './db'
+import { projectFolderName, projectFolderRelPath, safeFileName } from './paths'
 
 const MAGIC = 'LWPK'
 const PACK_FORMAT = 'listenwrite.pack'
@@ -17,7 +18,7 @@ export interface PackSource {
   kind: 'video' | 'audio'
 }
 
-export interface PackExportPayload {
+interface PackExportPayload {
   project: Project
   segments: Segment[]
   source: PackSource | null
@@ -30,7 +31,7 @@ interface PackBlob {
   size: number
 }
 
-export function readPackManifest(packPath: string): { manifest: PackManifest; blobOffset: number } {
+function readPackManifest(packPath: string): { manifest: PackManifest; blobOffset: number } {
   const stat = fs.statSync(packPath)
   if (stat.size < 9) throw new Error('分享包已损坏')
   const fd = fs.openSync(packPath, 'r')
@@ -175,7 +176,8 @@ export async function importPack(
   if (!manifest.entries.some((entry) => entry.name === 'audio')) throw new Error('分享包缺少音频数据')
 
   const id = randomUUID()
-  const projectDir = path.join(dataDir, 'media', id)
+  const title = String(manifest.project.title ?? '').trim() || '未命名材料'
+  const projectDir = path.join(dataDir, 'projects', projectFolderName(title, id))
   fs.mkdirSync(projectDir, { recursive: true })
 
   const totalBytes = manifest.entries.reduce((sum, entry) => sum + entry.size, 0)
@@ -215,9 +217,9 @@ export async function importPack(
       : Math.max(0, ...manifest.segments.map((segment) => segment.end))
     createProject({
       id,
-      title: String(manifest.project.title ?? '').trim() || '未命名材料',
+      title,
       source_path: sourcePath,
-      audio_path: path.join('media', id, 'audio.wav'),
+      audio_path: projectFolderRelPath(title, id),
       duration,
     })
     const region = manifest.project.region
@@ -237,14 +239,6 @@ export async function importPack(
     fs.rmSync(projectDir, { recursive: true, force: true })
     throw error instanceof Error ? error : new Error('导入失败')
   }
-}
-
-export function safeFileName(name: string): string {
-  return name
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
-    .replace(/[. ]+$/g, '')
-    .trim()
-    .slice(0, 120)
 }
 
 function uniqueFileName(dir: string, rawName: string): string {

@@ -1,0 +1,68 @@
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
+import type { Segment } from '../../types'
+import { formatTime } from '../../utils/format'
+
+interface Props {
+  projectTitle: string
+  activeSegment: Segment | null
+  activeIndex: number
+  total: number
+  typedCount: number
+  totalChars: number
+  elapsed: number
+  canPrev: boolean
+  canNext: boolean
+  onExit: () => void
+  onPrev: () => void
+  onNext: () => void
+}
+
+// 练习页顶部：标题、段落位置、核心指标与段落切换
+export default function DictationHeader({
+  projectTitle,
+  activeSegment,
+  activeIndex,
+  total,
+  typedCount,
+  totalChars,
+  elapsed,
+  canPrev,
+  canNext,
+  onExit,
+  onPrev,
+  onNext,
+}: Props) {
+  return (
+    <div className="glass-bar relative z-10 mx-6 mt-5 flex shrink-0 items-center justify-between gap-4 px-4 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <button className="glass-btn" onClick={onExit} title="退出全屏练习 (Esc)"><ArrowLeft size={17} /></button>
+        <div className="min-w-0">
+          <h1 className="truncate text-[15px] font-bold">{projectTitle}</h1>
+          <p className="mt-0.5 font-mono text-[10px] text-white/60">
+            {activeSegment ? `第 ${activeIndex + 1} 段 · ${formatTime(activeSegment.start_time)} — ${formatTime(activeSegment.end_time)}` : '暂无字幕'} · 共 {total} 段
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="glass-chip flex items-center gap-5 px-4 py-2">
+          <Stat label="正确字符" value={`${typedCount} / ${totalChars}`} />
+          <Stat label="用时" value={formatTime(elapsed)} />
+        </div>
+        <div className="glass-bar flex items-center overflow-hidden">
+          <button type="button" disabled={!canPrev} onClick={(event) => { event.currentTarget.blur(); onPrev() }} className="glass-btn h-8 w-8" title="上一段"><ChevronLeft size={16} /></button>
+          <span className="h-4 w-px bg-white/15" />
+          <button type="button" disabled={!canNext} onClick={(event) => { event.currentTarget.blur(); onNext() }} className="glass-btn h-8 w-8" title="下一段"><ChevronRight size={16} /></button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="text-right">
+      <p className="text-[9px] uppercase tracking-wider text-white/50">{label}</p>
+      <p className="mt-1 font-mono text-sm font-bold text-white">{value}</p>
+    </div>
+  )
+}

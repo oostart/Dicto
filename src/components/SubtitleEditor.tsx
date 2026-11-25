@@ -40,7 +40,6 @@ export default function SubtitleEditor() {
     if (!region || region.end <= region.start) {
       setRegion({ start: current.start_time, end: current.end_time }, false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // 拆分/合并后原句可能消失，自动落到第一句

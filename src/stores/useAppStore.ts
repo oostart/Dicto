@@ -28,7 +28,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   projects: [],
   currentProject: null,
   segments: [],
-  settings: { provider: 'groq', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, loopPause: 1, strictCase: false, snapEnabled: true },
+  settings: { provider: 'groq', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, strictCase: false, snapEnabled: true },
   region: null,
   loading: true,
 

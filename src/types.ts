@@ -34,19 +34,8 @@ export interface AppSettings {
   qwenApiKey: string
   localModel: LocalWhisperModel
   playbackRate: number
-  loopPause: number
   strictCase: boolean
   snapEnabled: boolean
-}
-
-export interface PracticeLog {
-  id: number
-  project_id: string
-  start_time: number
-  end_time: number
-  accuracy: number
-  wpm: number
-  practiced_at: string
 }
 
 export interface PracticeResult {
@@ -159,4 +148,5 @@ export interface DesktopApi {
   maximizeWindow: () => void
   closeWindow: () => void
   setFullScreen: (on: boolean) => void
+  openDataDir: () => Promise<void>
 }

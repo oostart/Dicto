@@ -3,8 +3,9 @@ import WaveSurfer from 'wavesurfer.js'
 import { AlertTriangle, AudioLines, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
 import { clamp, formatTime } from '../utils/format'
+import { PLAYBACK_RATES } from '../utils/playback'
 import { computeWaveformPeak, renderWaveformEnvelope } from '../utils/waveform'
-import { useAppStore } from '../stores/useAppStore'
+import { useMediaSource } from './useMediaSource'
 
 export interface WaveformPlayerHandle {
   toggle: () => void
@@ -46,15 +47,13 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   const regionRef = useRef(region)
   // 缩放锚点：缩放后让该时间点落在视口左侧固定偏移处
   const zoomAnchorRef = useRef<{ time: number; offset: number } | null>(null)
-  const setCurrentProject = useAppStore((state) => state.setCurrentProject)
+  const { useOriginal, setUseOriginal, mediaWarning, setMediaWarning, canShowVideo, mediaUrl, relocate } = useMediaSource(project)
 
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(project.duration)
   const [pxPerSec, setPxPerSec] = useState(DEFAULT_ZOOM)
-  const [useOriginal, setUseOriginal] = useState(Boolean(project.source_url))
-  const [mediaWarning, setMediaWarning] = useState('')
   const [loadError, setLoadError] = useState('')
 
   const readyRef = useRef(ready)
@@ -63,10 +62,6 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   pxPerSecRef.current = pxPerSec
   regionRef.current = region
 
-  const isVisualMedia = /\.(mp4|mkv|mov)$/i.test(project.source_path)
-  const canShowVideo = isVisualMedia && useOriginal && Boolean(project.source_url)
-  // 有视频时直接由视频提供画面与声音，避免双媒体元素被 Chromium 省电策略暂停
-  const mediaUrl = canShowVideo && project.source_url ? project.source_url : project.audio_url
   const totalDuration = duration > 0 ? duration : project.duration
 
   const scrollToRange = (start: number, end: number, smooth = true) => {
@@ -261,17 +256,6 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     window.addEventListener('pointercancel', onUp)
   }
 
-  const relocate = async () => {
-    const selected = await window.api.relocateMedia()
-    if (!selected) return
-    const updated = await window.api.relocateProject(project.id, selected.path)
-    if (updated) {
-      setCurrentProject(updated)
-      setUseOriginal(true)
-      setMediaWarning('')
-    }
-  }
-
   const zoomIndex = Math.max(0, ZOOM_STEPS.indexOf(pxPerSec))
   const zoomLabel = `${Math.round((pxPerSec / DEFAULT_ZOOM) * 100)}%`
   const innerWidth = Math.max(1, totalDuration * pxPerSec)
@@ -414,7 +398,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
               <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30" disabled={!ready || zoomIndex >= ZOOM_STEPS.length - 1} onClick={() => applyZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, zoomIndex + 1)])} title="放大波形"><ZoomIn size={13} /></button>
             </div>
             <div className="flex items-center rounded-lg bg-white/10 p-1">
-              {[0.5, 0.75, 1, 1.25].map((rate) => (
+              {PLAYBACK_RATES.map((rate) => (
                 <button
                   key={rate}
                   onClick={(event) => { event.currentTarget.blur(); onPlaybackRateChange(rate) }}

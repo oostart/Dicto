@@ -33,7 +33,6 @@ export default function ShareExportDialog({ project, onClose }: Props) {
       setError(reason instanceof Error ? reason.message : '导出失败')
     })
     // 只在首次挂载时触发，导出过程中不重复调用
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id])
 
   return (

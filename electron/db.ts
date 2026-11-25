@@ -1,10 +1,14 @@
 import Database from 'better-sqlite3'
+import fs from 'node:fs'
 import path from 'node:path'
 import type { PracticeResult, Project, Segment } from '../src/types'
+import { projectFolderName } from './paths'
 
 let db: Database.Database
+let dataDir = ''
 
-export function initDatabase(dataDir: string) {
+export function initDatabase(dir: string) {
+  dataDir = dir
   db = new Database(path.join(dataDir, 'database.sqlite'))
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
@@ -44,6 +48,106 @@ export function initDatabase(dataDir: string) {
   `)
 }
 
+function projectIdOfSegment(segmentId: number): string | null {
+  const row = db.prepare('SELECT project_id FROM segments WHERE id = ?').get(segmentId) as { project_id: string } | undefined
+  return row?.project_id ?? null
+}
+
+// 项目目录里的可读快照：SQLite 仍是主数据源，这里只做镜像，失败不影响主流程
+function writeProjectSnapshot(projectId: string) {
+  if (!dataDir) return
+  try {
+    const project = getProject(projectId)
+    if (!project) return
+    const segments = listSegments(projectId)
+    const stats = db.prepare('SELECT COUNT(*) AS count, MAX(practiced_at) AS last FROM practice_logs WHERE project_id = ?')
+      .get(projectId) as { count: number; last: string | null }
+    const dir = path.join(dataDir, 'projects', projectFolderName(project.title, project.id))
+    fs.mkdirSync(dir, { recursive: true })
+    const payload = {
+      snapshot_version: 1,
+      saved_at: new Date().toISOString(),
+      project: {
+        id: project.id,
+        title: project.title,
+        duration: project.duration,
+        region: { start: project.last_region_start, end: project.last_region_end },
+        source_path: project.source_path,
+        created_at: project.created_at,
+        updated_at: project.updated_at,
+      },
+      segments: segments.map((segment) => ({
+        seq_index: segment.seq_index,
+        start_time: segment.start_time,
+        end_time: segment.end_time,
+        text: segment.text,
+        is_edited: segment.is_edited,
+      })),
+      stats: {
+        segment_count: segments.length,
+        practiced_count: stats.count,
+        last_practiced_at: stats.last,
+      },
+    }
+    const target = path.join(dir, 'project.json')
+    const temp = `${target}.tmp`
+    fs.writeFileSync(temp, JSON.stringify(payload, null, 2), 'utf8')
+    fs.renameSync(temp, target)
+  } catch (error) {
+    console.warn('[声写] 写入项目快照失败：', error)
+  }
+}
+
+function updateAudioPath(id: string, audioPath: string) {
+  db.prepare('UPDATE projects SET audio_path = ? WHERE id = ?').run(audioPath, id)
+}
+
+// 把旧的 data/media/{UUID} 迁移到 data/projects/{材料名}-{短ID}，并同步数据库路径；幂等
+export function migrateProjectFolders() {
+  if (!dataDir) return
+  const projectsDir = path.join(dataDir, 'projects')
+  const legacyDir = path.join(dataDir, 'media')
+  try {
+    fs.mkdirSync(projectsDir, { recursive: true })
+  } catch (error) {
+    console.warn('[声写] 无法创建 projects 目录：', error)
+    return
+  }
+
+  for (const project of listProjects()) {
+    try {
+      const folder = projectFolderName(project.title, project.id)
+      const newDir = path.join(projectsDir, folder)
+      const oldDir = path.join(legacyDir, project.id)
+      const currentDir = path.dirname(path.join(dataDir, project.audio_path))
+
+      if (!fs.existsSync(newDir)) {
+        if (fs.existsSync(oldDir)) fs.renameSync(oldDir, newDir)
+        else if (currentDir !== legacyDir && fs.existsSync(currentDir)) fs.renameSync(currentDir, newDir)
+        else fs.mkdirSync(newDir, { recursive: true })
+      }
+
+      const relativeAudio = path.join('projects', folder, 'audio.wav')
+      if (project.audio_path !== relativeAudio) updateAudioPath(project.id, relativeAudio)
+
+      // 从分享包导入的项目原文件原本在旧目录里，需要跟着改写绝对路径
+      if (project.source_path && path.dirname(project.source_path) === oldDir) {
+        updateSourcePath(project.id, path.join(newDir, path.basename(project.source_path)))
+      }
+
+      writeProjectSnapshot(project.id)
+    } catch (error) {
+      console.warn(`[声写] 项目目录迁移失败（${project.id}）：`, error)
+    }
+  }
+
+  try {
+    if (fs.existsSync(legacyDir) && fs.readdirSync(legacyDir).length === 0) fs.rmdirSync(legacyDir)
+  } catch {
+    // 忽略：旧目录仍在使用或权限不足
+  }
+}
+
 export function listProjects(): Project[] {
   return db.prepare(`
     SELECT p.*,
@@ -70,10 +174,12 @@ export function deleteProject(id: string) {
 
 export function updateSourcePath(id: string, sourcePath: string) {
   db.prepare('UPDATE projects SET source_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(sourcePath, id)
+  writeProjectSnapshot(id)
 }
 
 export function saveRegion(id: string, start: number, end: number) {
   db.prepare('UPDATE projects SET last_region_start = ?, last_region_end = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(start, end, id)
+  writeProjectSnapshot(id)
 }
 
 export function listSegments(projectId: string): Segment[] {
@@ -85,11 +191,14 @@ export function insertSegments(projectId: string, segments: Array<Pick<Segment, 
   db.transaction((items: typeof segments) => {
     items.forEach((segment, index) => insert.run(projectId, index, segment.start_time, segment.end_time, segment.text, segment.is_edited ?? 0))
   })(segments)
+  writeProjectSnapshot(projectId)
 }
 
 export function updateSegment(id: number, text: string) {
   db.prepare('UPDATE segments SET text = ?, is_edited = 1 WHERE id = ?').run(text, id)
   touchProjectBySegment(id)
+  const projectId = projectIdOfSegment(id)
+  if (projectId) writeProjectSnapshot(projectId)
 }
 
 export function splitSegment(id: number, cursor?: number) {
@@ -115,6 +224,7 @@ export function splitSegment(id: number, cursor?: number) {
     db.prepare('INSERT INTO segments (project_id, seq_index, start_time, end_time, text, is_edited) VALUES (?, ?, ?, ?, ?, 1)').run(segment.project_id, segment.seq_index + 1, middle, segment.end_time, right)
     touchProject(segment.project_id)
   })()
+  writeProjectSnapshot(segment.project_id)
 }
 
 export function mergeSegment(id: number) {
@@ -128,12 +238,15 @@ export function mergeSegment(id: number) {
     db.prepare('UPDATE segments SET seq_index = seq_index - 1 WHERE project_id = ? AND seq_index > ?').run(segment.project_id, next.seq_index)
     touchProject(segment.project_id)
   })()
+  writeProjectSnapshot(segment.project_id)
 }
 
 export function updateSegmentTimes(id: number, start: number, end: number) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
   db.prepare('UPDATE segments SET start_time = ?, end_time = ?, is_edited = 1 WHERE id = ?').run(start, end, id)
   touchProjectBySegment(id)
+  const projectId = projectIdOfSegment(id)
+  if (projectId) writeProjectSnapshot(projectId)
 }
 
 export function recordPractice(projectId: string, result: PracticeResult) {
@@ -142,6 +255,7 @@ export function recordPractice(projectId: string, result: PracticeResult) {
     db.prepare('INSERT INTO practice_logs (project_id, start_time, end_time, accuracy, wpm) VALUES (?, ?, ?, ?, ?)').run(projectId, result.startTime, result.endTime, result.accuracy, result.wpm)
     db.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(projectId)
   })()
+  writeProjectSnapshot(projectId)
 }
 
 function touchProjectBySegment(id: number) {

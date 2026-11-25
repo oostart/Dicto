@@ -124,12 +124,11 @@ export default function LibraryView({ onImport, onDropped }: Props) {
           ) : (
             <div className="space-y-3">
               {filtered.map((project, index) => (
-                <article key={project.id} onDoubleClick={() => void openProject(project.id)} onClick={() => void openProject(project.id)} className="panel group relative flex cursor-pointer items-center gap-5 p-4 transition hover:-translate-y-0.5 hover:border-[#d8dcea] hover:shadow-soft">
+                <article key={project.id} onClick={() => void openProject(project.id)} className="panel group relative flex cursor-pointer items-center gap-5 p-4 transition hover:-translate-y-0.5 hover:border-[#d8dcea] hover:shadow-soft">
                   <div className={`flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center rounded-xl ${accents[index % accents.length]}`}><AudioLines size={24} /><span className="mt-1.5 text-[9px] font-bold tracking-wider">{formatTime(project.duration)}</span></div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2"><h3 className="truncate text-[15px] font-bold text-ink">{project.title}</h3>{project.source_path && project.source_exists === false && <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">原文件缺失</span>}</div>
                     <div className="mt-2 flex items-center gap-4 text-[11px] text-muted"><span>{project.segment_count ?? 0} 句字幕</span><span>{formatRelativeDate(project.last_practiced_at)}</span><span className="flex items-center gap-1"><HardDrive size={11} />已存本地</span></div>
-                    <div className="mt-3 h-1 w-full max-w-sm overflow-hidden rounded-full bg-[#eff0f4]"><div className="h-full rounded-full bg-[#cdd3f9]" style={{ width: project.last_practiced_at ? '64%' : '4%' }} /></div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#e3e6ec] bg-white px-3 text-xs font-medium text-ink transition hover:border-[#cdd2dc] hover:bg-[#fafbfc]" title="导出分享包，发给别人直接练习" onClick={(event) => { event.stopPropagation(); setExportTarget(project) }} onDoubleClick={(event) => event.stopPropagation()}><Share2 size={14} />导出分享包</button>

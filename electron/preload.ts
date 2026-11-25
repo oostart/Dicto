@@ -38,6 +38,7 @@ const api = {
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   closeWindow: () => ipcRenderer.send('window:close'),
   setFullScreen: (on: boolean) => ipcRenderer.send('window:set-fullscreen', on),
+  openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),
 }
 
 contextBridge.exposeInMainWorld('api', api)

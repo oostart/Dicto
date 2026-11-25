@@ -26,9 +26,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 ::-webkit-scrollbar-thumb:hover { background: #bdc3d0; }
 
 @layer components {
-  .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#253453] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
-  }
   .btn-accent {
     @apply inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(81,103,246,.22)] transition hover:bg-[#4359e5] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
   }
@@ -40,9 +37,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   }
   .panel {
     @apply rounded-2xl border border-[#e8eaf0] bg-white shadow-card;
-  }
-  .eyebrow {
-    @apply text-[11px] font-bold uppercase tracking-[0.16em] text-muted;
   }
   .glass-panel {
     @apply rounded-3xl border border-white/15 bg-white/[0.08] shadow-[0_24px_80px_rgba(2,6,23,0.45)] backdrop-blur-2xl;
@@ -60,19 +54,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .title-bar-drag { -webkit-app-region: drag; }
 .title-bar-no-drag { -webkit-app-region: no-drag; }
-
-.wave-container { cursor: crosshair; }
-.wave-container ::part(region) { border: 1px solid rgba(81, 103, 246, .6); }
-
-/* 练习区间实框：可拖动整体、拖左右边缘调整起止 */
-.wave-container [part^='region preview'] {
-  border: 1.5px solid rgba(81, 103, 246, .72) !important;
-  border-radius: 4px;
-}
-.wave-container [part*='region-handle'] {
-  border-color: rgba(81, 103, 246, .6) !important;
-  opacity: .7;
-}
 
 input[type='range'] { accent-color: #5167f6; }
 
