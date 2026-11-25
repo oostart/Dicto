@@ -2,6 +2,7 @@ import { net } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { cleanupChunks, splitAudio } from './media'
+import { tm } from './i18n'
 import { requestQwen } from './qwen'
 import { requestLocalWhisper } from './localWhisper'
 import type { AppSettings } from '../src/types'
@@ -57,7 +58,7 @@ export async function transcribeAudio(
     })
     await Promise.all(workers)
     const segments = results.flat().sort((a, b) => a.start - b.start)
-    if (!segments.length) throw new Error('AI 未识别到带时间轴的文本，请确认音频中包含清晰语音')
+    if (!segments.length) throw new Error(tm('error.noSegments'))
     return segments
   } finally {
     if (shouldSplit) cleanupChunks(audioPath)
@@ -86,9 +87,9 @@ async function requestWhisper(filePath: string, apiKey: string): Promise<Whisper
     } catch {
       // Groq 的网关错误可能直接返回纯文本。
     }
-    if (response.status === 401) message = 'API Key 无效，请在设置中检查后重试'
-    if (response.status === 403) message = '当前网络被 Groq 拒绝（403），请更换可用的网络或代理节点后重试'
-    throw new Error(`AI 识别失败：${message}`)
+    if (response.status === 401) message = tm('error.keyInvalid')
+    if (response.status === 403) message = tm('error.groq403')
+    throw new Error(tm('error.aiFailed', { detail: message }))
   }
   return response.json() as Promise<WhisperResponse>
 }

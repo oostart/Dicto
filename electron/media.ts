@@ -2,6 +2,7 @@ import ffmpeg from 'fluent-ffmpeg'
 import ffmpegPath from 'ffmpeg-static'
 import fs from 'node:fs'
 import path from 'node:path'
+import { tm } from './i18n'
 
 if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath.replace('app.asar', 'app.asar.unpacked'))
 
@@ -29,7 +30,7 @@ export function extractAudio(sourcePath: string, outputPath: string, onProgress?
         }
       })
       .on('end', () => resolve(duration))
-      .on('error', (error) => reject(new Error(`音频抽离失败：${error.message}`)))
+      .on('error', (error) => reject(new Error(tm('error.audioExtract', { detail: error.message }))))
       .save(outputPath)
   })
 }
@@ -46,7 +47,7 @@ export function splitAudio(audioPath: string, segmentSeconds = 600): Promise<Aud
         const files = fs.readdirSync(chunkDir).filter((file) => /^chunk_\d+\.wav$/.test(file)).sort()
         resolve(files.map((file, index) => ({ path: path.join(chunkDir, file), offset: index * segmentSeconds })))
       })
-      .on('error', (error) => reject(new Error(`音频切片失败：${error.message}`)))
+      .on('error', (error) => reject(new Error(tm('error.audioSlice', { detail: error.message }))))
       .run()
   })
 }

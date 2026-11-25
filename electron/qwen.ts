@@ -1,5 +1,6 @@
 import { net } from 'electron'
 import fs from 'node:fs'
+import { tm } from './i18n'
 import type { WhisperSegment } from './whisper'
 
 interface QwenSentence {
@@ -53,9 +54,9 @@ export async function requestQwen(filePath: string, apiKey: string): Promise<Whi
     } catch {
       // 网关错误可能直接返回纯文本。
     }
-    if (response.status === 401) message = '通义 API Key 无效，请在设置中检查后重试'
-    if (response.status === 403) message = '通义接口拒绝访问，请检查 API Key 权限与账户状态'
-    throw new Error(`Qwen 识别失败：${message}`)
+    if (response.status === 401) message = tm('error.qwenKeyInvalid')
+    if (response.status === 403) message = tm('error.qwenForbidden')
+    throw new Error(tm('error.qwenFailed', { detail: message }))
   }
 
   const isSse = response.headers.get('content-type')?.includes('text/event-stream') || /^event:/m.test(body)
@@ -98,9 +99,9 @@ export function parseQwenSegments(response: QwenResponse, fallbackDuration: numb
 
   if (segments.length) return segments
   const text = response.output?.text?.trim()
-  if (!text) throw new Error('Qwen 未识别到文本，请确认音频中包含清晰语音')
+  if (!text) throw new Error(tm('error.qwenNoText'))
   const duration = response.usage?.duration || fallbackDuration
-  if (duration <= 0) throw new Error('Qwen 返回的字幕缺少时间轴，请尝试重新识别')
+  if (duration <= 0) throw new Error(tm('error.qwenNoTimeline'))
   return [{ start: 0, end: duration, text }]
 }
 

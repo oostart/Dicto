@@ -1,3 +1,5 @@
+import { getLocale, t } from '../i18n'
+
 export function formatTime(seconds: number, withMillis = false) {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
   const hours = Math.floor(seconds / 3600)
@@ -22,14 +24,14 @@ export function formatTimePrecise(seconds: number) {
 }
 
 export function formatRelativeDate(value?: string | null) {
-  if (!value) return '尚未练习'
+  if (!value) return t('common.notPracticed')
   const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`)
   const diff = Date.now() - date.getTime()
   const days = Math.floor(diff / 86_400_000)
-  if (days <= 0) return '今天练过'
-  if (days === 1) return '昨天练过'
-  if (days < 7) return `${days} 天前练过`
-  return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date)
+  if (days <= 0) return t('common.practicedToday')
+  if (days === 1) return t('common.practicedYesterday')
+  if (days < 7) return t('common.practicedDaysAgo', { days })
+  return new Intl.DateTimeFormat(getLocale() === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' }).format(date)
 }
 
 export function clamp(value: number, min: number, max: number) {

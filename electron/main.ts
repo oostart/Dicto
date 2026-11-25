@@ -38,6 +38,7 @@ import {
 } from './storage'
 import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
+import { setMainLocale, tm } from './i18n'
 import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
 
 protocol.registerSchemesAsPrivileged([
@@ -62,6 +63,7 @@ const defaultSettings: AppSettings = {
   playbackRate: 1,
   strictCase: false,
   snapEnabled: true,
+  locale: 'en',
 }
 
 function getSettings(): AppSettings {
@@ -107,11 +109,11 @@ function mediaMimeType(filePath: string) {
 async function selectMedia() {
   if (!mainWindow) return null
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: '选择音视频文件',
+    title: tm('dialog.selectMedia'),
     properties: ['openFile'],
     filters: [
-      { name: '音视频文件', extensions: ['mp4', 'mkv', 'mov', 'mp3', 'wav', 'm4a'] },
-      { name: '所有文件', extensions: ['*'] },
+      { name: tm('dialog.filterMedia'), extensions: ['mp4', 'mkv', 'mov', 'mp3', 'wav', 'm4a'] },
+      { name: tm('dialog.filterAll'), extensions: ['*'] },
     ],
   })
   if (result.canceled || !result.filePaths[0]) return null
@@ -124,11 +126,11 @@ async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: strin
   const from = path.resolve(dataDir)
   const to = path.resolve(target)
 
-  if (from === to) throw new Error('新位置和当前数据目录相同')
-  if (isSubPath(to, from)) throw new Error('新位置不能是当前数据目录的子目录')
-  if (isSubPath(from, to)) throw new Error('新位置不能是当前数据目录的上级目录')
-  if (fs.existsSync(to) && fs.readdirSync(to).length > 0) throw new Error('请选择一个空文件夹，避免覆盖已有文件')
-  if (!isDirWritable(to)) throw new Error('目标文件夹不可写，请换一个位置')
+  if (from === to) throw new Error(tm('error.sameLocation'))
+  if (isSubPath(to, from)) throw new Error(tm('error.targetInsideCurrent'))
+  if (isSubPath(from, to)) throw new Error(tm('error.targetContainsCurrent'))
+  if (fs.existsSync(to) && fs.readdirSync(to).length > 0) throw new Error(tm('error.targetNotEmpty'))
+  if (!isDirWritable(to)) throw new Error(tm('error.targetNotWritable'))
 
   const send = (progress: number, phase: RelocatePhase, message: string) => {
     if (!event.sender.isDestroyed()) {
@@ -141,22 +143,22 @@ async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: strin
   closeDatabase()
 
   try {
-    send(0, 'copy', '正在复制数据文件…')
+    send(0, 'copy', tm('progress.copying'))
     await copyDirWithProgress(from, to, (progress) => {
       const ratio = progress.totalBytes > 0 ? progress.copiedBytes / progress.totalBytes : 0
-      send(Math.round(ratio * 80), 'copy', `正在复制数据文件 ${progress.copiedFiles}/${progress.totalFiles}`)
+      send(Math.round(ratio * 80), 'copy', tm('progress.copyingFiles', { done: progress.copiedFiles, total: progress.totalFiles }))
     })
 
-    send(80, 'verify', '正在校验复制结果…')
+    send(80, 'verify', tm('progress.verifyingCopy'))
     const compared = compareDirs(from, to)
-    if (!compared.ok) throw new Error(compared.reason || '复制校验失败')
+    if (!compared.ok) throw new Error(compared.reason || tm('error.copyVerifyFailed'))
 
-    send(88, 'verify', '正在校验数据库…')
+    send(88, 'verify', tm('progress.verifyingDatabase'))
     const verified = verifyDatabase(to)
-    if (!verified.ok) throw new Error(verified.reason || '数据库校验失败')
-    if (verified.projects !== projectCountBefore) throw new Error('数据库项目数量不一致，已中止迁移')
+    if (!verified.ok) throw new Error(verified.reason || tm('error.dbVerifyFailed'))
+    if (verified.projects !== projectCountBefore) throw new Error(tm('error.projectCountMismatch'))
 
-    send(92, 'switch', '正在切换数据目录…')
+    send(92, 'switch', tm('progress.switching'))
     initDatabase(to)
     migrateProjectFolders()
     rewriteSourcePaths(from, to)
@@ -167,15 +169,15 @@ async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: strin
     projectsDir = path.join(dataDir, 'projects')
     configPath = path.join(dataDir, 'config.json')
 
-    send(97, 'clean', '正在清理旧目录…')
+    send(97, 'clean', tm('progress.cleaning'))
     const cleaned = deleteDirSafely(from)
-    send(100, 'clean', '迁移完成，正在重启…')
+    send(100, 'clean', tm('progress.relocated'))
 
     setTimeout(() => {
       app.relaunch()
       app.exit(0)
     }, 800)
-    return cleaned ? { ok: true } : { ok: true, warning: `旧数据目录未能自动删除，可稍后手动清理：${from}` }
+    return cleaned ? { ok: true } : { ok: true, warning: tm('progress.relocationWarning', { path: from }) }
   } catch (error) {
     // 回滚：先关新库释放文件锁，再清空目标目录，最后重新打开旧库
     closeDatabase()
@@ -206,7 +208,7 @@ function registerIpcHandlers() {
     saveRegion(id, start, Math.max(start, end))
   })
   ipcMain.handle('projects:relocate', (_event, id: string, sourcePath: string) => {
-    if (!fs.existsSync(sourcePath)) throw new Error('所选文件不存在')
+    if (!fs.existsSync(sourcePath)) throw new Error(tm('error.fileNotFound'))
     updateSourcePath(id, sourcePath)
     const project = getProject(id)
     return project ? decorateProject(project) : null
@@ -227,19 +229,21 @@ function registerIpcHandlers() {
       playbackRate: [0.5, 0.75, 1, 1.25].includes(settings.playbackRate) ? settings.playbackRate : 1,
       strictCase: Boolean(settings.strictCase),
       snapEnabled: settings.snapEnabled !== false,
+      locale: settings.locale === 'zh' ? 'zh' : 'en',
     }
     fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
+    setMainLocale(safeSettings.locale)
   })
 
   ipcMain.handle('pack:export', async (event, projectId: string) => {
     const project = getProject(projectId)
-    if (!project) throw new Error('项目不存在或已被删除')
+    if (!project) throw new Error(tm('error.projectMissing'))
     const audioPath = path.join(dataDir, project.audio_path)
-    if (!fs.existsSync(audioPath)) throw new Error('项目缓存音频缺失，无法导出')
+    if (!fs.existsSync(audioPath)) throw new Error(tm('error.audioMissing'))
     const hasSource = Boolean(project.source_path) && fs.existsSync(project.source_path)
     const sourceKind: 'video' | 'audio' = /\.(mp4|mkv|mov|m4v|webm)$/i.test(project.source_path) ? 'video' : 'audio'
-    const defaultPath = path.join(app.getPath('downloads'), `${safeFileName(project.title) || '分享包'}.lwpack`)
-    const options = { title: '导出分享包', defaultPath, filters: [{ name: 'Dicto 分享包', extensions: ['lwpack'] }] }
+    const defaultPath = path.join(app.getPath('downloads'), `${safeFileName(project.title) || tm('pack.defaultName')}.lwpack`)
+    const options = { title: tm('dialog.exportPack'), defaultPath, filters: [{ name: tm('dialog.packFilter'), extensions: ['lwpack'] }] }
     const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return { canceled: true }
 
@@ -249,7 +253,7 @@ function registerIpcHandlers() {
         event.sender.send('pack:progress', payload)
       }
     }
-    send(0, '正在写入分享包…')
+    send(0, tm('progress.writingPack'))
     await exportPack(result.filePath, {
       project,
       segments: listSegments(projectId),
@@ -262,9 +266,9 @@ function registerIpcHandlers() {
   ipcMain.handle('pack:pick', async () => {
     if (!mainWindow) return null
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '打开分享包',
+      title: tm('dialog.openPack'),
       properties: ['openFile'],
-      filters: [{ name: 'Dicto 分享包', extensions: ['lwpack'] }],
+      filters: [{ name: tm('dialog.packFilter'), extensions: ['lwpack'] }],
     })
     if (result.canceled || !result.filePaths[0]) return null
     return buildPackPreview(result.filePaths[0], listProjects().map((project) => project.title))
@@ -274,7 +278,7 @@ function registerIpcHandlers() {
     buildPackPreview(packPath, listProjects().map((project) => project.title)))
 
   ipcMain.handle('pack:import', async (event, packPath: string) => {
-    if (!fs.existsSync(packPath)) throw new Error('分享包不存在或已被移动')
+    if (!fs.existsSync(packPath)) throw new Error(tm('error.packMissing'))
     const id = await importPack(packPath, dataDir, (progress, message) => {
       if (!event.sender.isDestroyed()) {
         const payload: PackProgress = { stage: progress >= 100 ? 'save' : 'copy', progress, message }
@@ -289,15 +293,15 @@ function registerIpcHandlers() {
   })
 
   ipcMain.handle('project:import', async (event, sourcePath: string, title: string) => {
-    if (!fs.existsSync(sourcePath)) throw new Error('本地媒体文件不存在，请重新选择')
+    if (!fs.existsSync(sourcePath)) throw new Error(tm('error.mediaMissing'))
     const settings = getSettings()
-    const providerName = settings.provider === 'qwen' ? '通义 Qwen' : settings.provider === 'local' ? '本地 faster-whisper' : 'Groq'
+    const providerName = settings.provider === 'qwen' ? tm('provider.qwen') : settings.provider === 'local' ? tm('provider.local') : 'Groq'
     if (settings.provider !== 'local' && (settings.provider === 'qwen' ? !settings.qwenApiKey : !settings.apiKey)) {
-      throw new Error(`请先在设置中填写 ${providerName} API Key`)
+      throw new Error(tm('error.apiKeyMissing', { provider: providerName }))
     }
     const recognitionMessage = settings.provider === 'local'
-      ? `正在加载 ${settings.localModel} 本地模型并识别，首次使用需下载模型…`
-      : `${providerName} 正在识别语音并对齐时间轴…`
+      ? tm('progress.loadingLocalModel', { model: settings.localModel })
+      : tm('progress.transcribing', { provider: providerName })
 
     const id = randomUUID()
     const finalTitle = title.trim() || path.basename(sourcePath, path.extname(sourcePath))
@@ -310,19 +314,19 @@ function registerIpcHandlers() {
     }
 
     try {
-      sendProgress({ stage: 'extract', progress: 0, message: '正在抽离轻量化音频…' })
+      sendProgress({ stage: 'extract', progress: 0, message: tm('progress.extractingAudio') })
       let duration = await extractAudio(sourcePath, audioPath, (percent) => {
-        sendProgress({ stage: 'extract', progress: percent * 0.35, message: '正在抽离轻量化音频…' })
+        sendProgress({ stage: 'extract', progress: percent * 0.35, message: tm('progress.extractingAudio') })
       })
       sendProgress({ stage: 'transcribe', progress: 35, message: recognitionMessage })
       const segments = await transcribeAudio(audioPath, settings, dataDir, (percent) => {
         sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.6, message: recognitionMessage })
       })
-      sendProgress({ stage: 'save', progress: 97, message: '正在写入本地数据库…' })
+      sendProgress({ stage: 'save', progress: 97, message: tm('progress.savingDatabase') })
       duration = Math.max(duration, ...segments.map((segment) => segment.end))
       createProject({ id, title: finalTitle, source_path: sourcePath, audio_path: relativeAudioPath, duration })
       insertSegments(id, segments.map((segment) => ({ start_time: segment.start, end_time: segment.end, text: segment.text })))
-      sendProgress({ stage: 'save', progress: 100, message: '导入完成' })
+      sendProgress({ stage: 'save', progress: 100, message: tm('progress.importDone') })
       return decorateProject(getProject(id)!)
     } catch (error) {
       deleteProject(id)
@@ -349,8 +353,8 @@ function registerIpcHandlers() {
   ipcMain.handle('data:get-dir', () => ({ dir: dataDir, custom: dataDirCustom }))
   ipcMain.handle('data:choose-location', async () => {
     const options: Electron.OpenDialogOptions = {
-      title: '选择数据目录',
-      buttonLabel: '使用此文件夹',
+      title: tm('dialog.chooseDataDir'),
+      buttonLabel: tm('dialog.useFolder'),
       properties: ['openDirectory', 'createDirectory'],
     }
     const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
@@ -399,6 +403,7 @@ app.whenReady().then(() => {
   console.info(`[Dicto] 本地数据目录：${dataDir}`)
   fs.mkdirSync(projectsDir, { recursive: true })
   if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, JSON.stringify(defaultSettings, null, 2), 'utf8')
+  setMainLocale(getSettings().locale)
   initDatabase(dataDir)
   // 旧版本把项目放在 data/media/{UUID}，启动时自动迁移到可读目录名
   migrateProjectFolders()

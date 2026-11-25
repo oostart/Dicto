@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import type { AppSettings, Project, Region, Segment } from '../types'
+import { useT } from '../i18n/useT'
 import type { WaveformPlayerHandle } from '../components/WaveformPlayer'
 import { normalizeChars, tokenize } from '../utils/textMatcher'
 
@@ -71,6 +72,7 @@ const typingSound = {
 
 // 默写会话核心：逐字符输入匹配、段落推进、提示与成绩保存
 export function useDictationSession({ project, ordered, region, setRegion, settings, playerRef, inputRef }: Options) {
+  const t = useT()
   const startedAtRef = useRef(Date.now())
   const savedRef = useRef(false)
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -140,7 +142,7 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
       setFinishedEarly(early)
     } catch (reason) {
       savedRef.current = false
-      setError(reason instanceof Error ? reason.message : '成绩保存失败')
+      setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
     } finally {
       setSaving(false)
     }

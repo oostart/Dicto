@@ -1,6 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { Segment } from '../../types'
 import type { BlockDragKind } from '../../hooks/useTimelineDrag'
+import { useT } from '../../i18n/useT'
 import { formatTimePrecise } from '../../utils/format'
 
 interface Props {
@@ -25,6 +26,7 @@ export default function TimelineSubtitleTrack({
   onBlockPointerDown,
   onPlaySegment,
 }: Props) {
+  const t = useT()
   return (
     <div className="relative bg-[#fcfdff]" style={{ height }} onPointerDown={onSeekPointerDown}>
       {segments.map((segment) => {
@@ -57,7 +59,7 @@ export default function TimelineSubtitleTrack({
           </div>
         )
       })}
-      {!segments.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-muted">暂无字幕</div>}
+      {!segments.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-muted">{t('timeline.noSubtitles')}</div>}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { PracticeResult, Project, Segment } from '../src/types'
+import { tm } from './i18n'
 import { projectFolderName } from './paths'
 
 let db: Database.Database
@@ -65,13 +66,13 @@ export function verifyDatabase(dir: string): { ok: boolean; projects: number; se
     probe = new Database(path.join(dir, 'database.sqlite'), { readonly: true })
     const integrity = probe.pragma('integrity_check', { simple: true })
     if (String(integrity) !== 'ok') {
-      return { ok: false, projects: 0, segments: 0, reason: `数据库完整性检查未通过：${String(integrity)}` }
+      return { ok: false, projects: 0, segments: 0, reason: tm('error.dbIntegrity', { detail: String(integrity) }) }
     }
     const projects = (probe.prepare('SELECT COUNT(*) AS count FROM projects').get() as { count: number }).count
     const segments = (probe.prepare('SELECT COUNT(*) AS count FROM segments').get() as { count: number }).count
     return { ok: true, projects, segments }
   } catch (error) {
-    return { ok: false, projects: 0, segments: 0, reason: error instanceof Error ? error.message : '无法打开数据库' }
+    return { ok: false, projects: 0, segments: 0, reason: error instanceof Error ? error.message : tm('error.dbOpenFailed') }
   } finally {
     probe?.close()
   }
@@ -248,7 +249,7 @@ export function updateSegment(id: number, text: string) {
 
 export function splitSegment(id: number, cursor?: number) {
   const segment = db.prepare('SELECT * FROM segments WHERE id = ?').get(id) as Segment | undefined
-  if (!segment) throw new Error('句子不存在')
+  if (!segment) throw new Error(tm('error.segmentMissing'))
   const text = segment.text.trim()
   let splitAt = cursor && cursor > 0 && cursor < text.length ? cursor : Math.floor(text.length / 2)
   if (!cursor) {
@@ -256,10 +257,10 @@ export function splitSegment(id: number, cursor?: number) {
     const previousSpace = text.lastIndexOf(' ', splitAt)
     splitAt = nearestSpace >= 0 && (previousSpace < 0 || nearestSpace - splitAt < splitAt - previousSpace) ? nearestSpace : previousSpace
   }
-  if (splitAt <= 0 || splitAt >= text.length) throw new Error('请将光标放在需要拆分的位置')
+  if (splitAt <= 0 || splitAt >= text.length) throw new Error(tm('error.splitCursor'))
   const left = text.slice(0, splitAt).trim()
   const right = text.slice(splitAt).trim()
-  if (!left || !right) throw new Error('无法在该位置拆分句子')
+  if (!left || !right) throw new Error(tm('error.splitInvalid'))
   const ratio = left.length / (left.length + right.length)
   const middle = segment.start_time + (segment.end_time - segment.start_time) * ratio
 
@@ -276,7 +277,7 @@ export function mergeSegment(id: number) {
   const segment = db.prepare('SELECT * FROM segments WHERE id = ?').get(id) as Segment | undefined
   if (!segment) return
   const next = db.prepare('SELECT * FROM segments WHERE project_id = ? AND seq_index > ? ORDER BY seq_index LIMIT 1').get(segment.project_id, segment.seq_index) as Segment | undefined
-  if (!next) throw new Error('已经是最后一句')
+  if (!next) throw new Error(tm('error.mergeLast'))
   db.transaction(() => {
     db.prepare('UPDATE segments SET text = ?, end_time = ?, is_edited = 1 WHERE id = ?').run(`${segment.text.trim()} ${next.text.trim()}`, next.end_time, id)
     db.prepare('DELETE FROM segments WHERE id = ?').run(next.id)

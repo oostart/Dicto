@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import nodeNet from 'node:net'
 import path from 'node:path'
 import type { AppSettings } from '../src/types'
+import { tm } from './i18n'
 import type { WhisperSegment } from './whisper'
 
 let child: ChildProcessWithoutNullStreams | null = null
@@ -25,7 +26,7 @@ export async function requestLocalWhisper(
     body: JSON.stringify({ audio_path: filePath }),
   })
   const body = await response.json() as { segments?: WhisperSegment[]; error?: string }
-  if (!response.ok) throw new Error(body.error || `本地 Whisper 请求失败（${response.status}）`)
+  if (!response.ok) throw new Error(body.error || tm('error.localWhisperFailed', { status: response.status }))
   return body.segments ?? []
 }
 
@@ -83,7 +84,7 @@ async function startServer(model: AppSettings['localModel'], dataDir: string): P
     const timeout = setTimeout(() => {
       if (!settled) {
         stopLocalWhisper()
-        reject(new Error('本地模型加载超时，请检查模型下载网络或改用小模型'))
+        reject(new Error(tm('error.localModelTimeout')))
       }
     }, 10 * 60 * 1000)
 
@@ -102,7 +103,7 @@ async function startServer(model: AppSettings['localModel'], dataDir: string): P
       if (!settled) {
         settled = true
         clearTimeout(timeout)
-        reject(new Error(`无法启动 Python：${error.message}。请安装 Python 3.10+ 和 faster-whisper`))
+        reject(new Error(tm('error.pythonStart', { detail: error.message })))
       }
     })
     serverProcess.once('exit', () => {
@@ -110,9 +111,9 @@ async function startServer(model: AppSettings['localModel'], dataDir: string): P
         settled = true
         clearTimeout(timeout)
         if (stderr.includes("No module named 'faster_whisper'") || stderr.includes('No module named \"faster_whisper\"')) {
-          reject(new Error('当前 Python 未安装 faster-whisper，请运行：python -m pip install faster-whisper'))
+          reject(new Error(tm('error.fasterWhisperMissing')))
         } else {
-          reject(new Error(`本地 Whisper 启动失败：${stderr.split('\n').slice(-4).join(' ') || 'Python 进程已退出'}`))
+          reject(new Error(tm('error.localWhisperStart', { detail: stderr.split('\n').slice(-4).join(' ') || tm('error.pythonExited') })))
         }
       }
       if (child === serverProcess) {
@@ -147,7 +148,7 @@ function getFreePort(): Promise<number> {
       const address = server.address()
       if (!address || typeof address === 'string') {
         server.close()
-        reject(new Error('无法分配本地识别端口'))
+        reject(new Error(tm('error.noPort')))
         return
       }
       const port = address.port

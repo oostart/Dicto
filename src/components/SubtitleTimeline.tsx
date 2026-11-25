@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Captions, Magnet, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
+import { useT } from '../i18n/useT'
 import { formatTimePrecise } from '../utils/format'
 import { useMediaSource } from './useMediaSource'
 import TimelineVideoPane from './timeline/TimelineVideoPane'
@@ -43,6 +44,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
   { project, segments, activeId, region, playbackRate, onPlaybackRateChange, snapEnabled, onSnapEnabledChange, onActivate, onRegionChange, onTimesChange },
   ref,
 ) {
+  const t = useT()
   const videoRef = useRef<HTMLVideoElement>(null)
   const waveRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -192,7 +194,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
 
   const handleMediaError = (videoMode: boolean) => {
     media.setUseOriginal(false)
-    media.setMediaWarning(videoMode ? '视频无法解码，已自动使用抽离后的音频继续校对' : '原媒体无法播放，已自动使用缓存音频')
+    media.setMediaWarning(videoMode ? t('timeline.videoFallback') : t('timeline.mediaFallback'))
   }
 
   return (
@@ -224,8 +226,8 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#eceef3] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[#5e687e]">
             <Captions size={15} className="text-accent" />
-            <span>时间轴</span>
-            <span className="text-[10px] font-normal text-muted">{segments.length} 句</span>
+            <span>{t('timeline.title')}</span>
+            <span className="text-[10px] font-normal text-muted">{t('common.segmentCount', { count: segments.length })}</span>
             {region && (
               <span className="ml-1 rounded-md bg-[#f0f2ff] px-2 py-1 font-mono text-[10px] font-medium text-accent">
                 {formatTimePrecise(region.start)} — {formatTimePrecise(region.end)}
@@ -238,31 +240,31 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
               role="switch"
               aria-checked={snapEnabled}
               onClick={(event) => { event.currentTarget.blur(); onSnapEnabledChange(!snapEnabled) }}
-              title="拖动字幕块时自动吸附到播放头与相邻句边界"
+              title={t('timeline.snapHint')}
               className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
                 snapEnabled ? 'border-accent/40 bg-[#f0f2ff] text-accent' : 'border-[#e3e6ec] bg-white text-muted hover:text-ink'
               }`}
             >
               <Magnet size={12} />
-              吸附
+              {t('timeline.snap')}
               <span className={`relative h-3.5 w-6 rounded-full transition ${snapEnabled ? 'bg-accent' : 'bg-[#d9dde5]'}`}>
                 <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow-sm transition ${snapEnabled ? 'left-3' : 'left-0.5'}`} />
               </span>
             </button>
-            <button className="icon-btn h-7 w-7" title="适应窗口" onClick={zoom.fitToViewport} disabled={!playback.ready}><Maximize2 size={13} /></button>
+            <button className="icon-btn h-7 w-7" title={t('timeline.fit')} onClick={zoom.fitToViewport} disabled={!playback.ready}><Maximize2 size={13} /></button>
             <div className="flex items-center rounded-lg bg-[#f2f3f7] p-0.5">
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoom.zoomByPlayhead(0.8)} title="以播放头为中心缩小"><ZoomOut size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoom.zoomByPlayhead(0.8)} title={t('timeline.zoomOut')}><ZoomOut size={13} /></button>
               <span className="w-10 text-center font-mono text-[10px] font-semibold tabular-nums text-muted">{Math.round((zoom.pxPerSec / DEFAULT_ZOOM) * 100)}%</span>
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec >= ZOOM_MAX - 0.01} onClick={() => zoom.zoomByPlayhead(1.25)} title="以播放头为中心放大"><ZoomIn size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec >= ZOOM_MAX - 0.01} onClick={() => zoom.zoomByPlayhead(1.25)} title={t('timeline.zoomIn')}><ZoomIn size={13} /></button>
             </div>
           </div>
         </div>
 
         <div ref={tracksRef} className="flex min-h-0 flex-1">
           <div className="w-14 shrink-0 overflow-hidden border-r border-[#eef0f4] bg-[#fafbfc] text-[10px] text-muted">
-            <div className="flex items-center justify-center" style={{ height: RULER_HEIGHT }}>时间</div>
-            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: audioHeight }}><AudioLines size={13} /><span>音轨</span></div>
-            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>字幕</span></div>
+            <div className="flex items-center justify-center" style={{ height: RULER_HEIGHT }}>{t('timeline.ruler')}</div>
+            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: audioHeight }}><AudioLines size={13} /><span>{t('timeline.audioTrack')}</span></div>
+            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>{t('timeline.subtitleTrack')}</span></div>
           </div>
 
           <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-scroll overflow-y-hidden" style={{ cursor: drag.dragging ? 'grabbing' : undefined }}>
@@ -286,7 +288,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
                     style={{ left: activeSegment.start_time * zoom.pxPerSec, width: Math.max(1, (activeSegment.end_time - activeSegment.start_time) * zoom.pxPerSec) }}
                   />
                 )}
-                {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">正在绘制波形…</div>}
+                {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">{t('timeline.drawingWaveform')}</div>}
               </div>
 
               <TimelineSubtitleTrack

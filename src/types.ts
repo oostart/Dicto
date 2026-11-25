@@ -27,6 +27,7 @@ export interface Segment {
 
 export type TranscriptionProvider = 'groq' | 'qwen' | 'local'
 export type LocalWhisperModel = 'base.en' | 'small.en'
+export type Locale = 'en' | 'zh'
 
 export interface AppSettings {
   provider: TranscriptionProvider
@@ -36,6 +37,7 @@ export interface AppSettings {
   playbackRate: number
   strictCase: boolean
   snapEnabled: boolean
+  locale: Locale
 }
 
 export interface PracticeResult {

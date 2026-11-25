@@ -1,5 +1,6 @@
 import { useMemo, type ChangeEvent, type RefObject } from 'react'
 import { Lightbulb } from 'lucide-react'
+import { useT } from '../../i18n/useT'
 import type { WordToken } from '../../utils/textMatcher'
 
 interface Slot {
@@ -60,6 +61,7 @@ export default function DictationSlots({
   onBlur,
   onChange,
 }: Props) {
+  const t = useT()
   const slotGroups = useMemo(() => buildSlotGroups(targetText), [targetText])
 
   return (
@@ -108,7 +110,7 @@ export default function DictationSlots({
           if (event.ctrlKey && (event.code === 'Space' || event.key === ' ')) event.preventDefault()
         }}
         readOnly={completed}
-        aria-label="听写输入"
+        aria-label={t('practice.inputLabel')}
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"

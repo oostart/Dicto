@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { AppSettings, Project, Region, Segment } from '../types'
+import { setLocale as setCoreLocale, t } from '../i18n'
+import type { AppSettings, Locale, Project, Region, Segment } from '../types'
 
 type View = 'library' | 'editor' | 'practice'
 
@@ -18,6 +19,7 @@ interface AppState {
   setView: (view: View) => void
   setRegion: (region: Region, persist?: boolean) => void
   setSettings: (settings: AppSettings) => void
+  setLocale: (locale: Locale) => Promise<void>
   setCurrentProject: (project: Project) => void
   refreshSegments: () => Promise<void>
   removeProject: (id: string) => Promise<void>
@@ -28,18 +30,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   projects: [],
   currentProject: null,
   segments: [],
-  settings: { provider: 'groq', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, strictCase: false, snapEnabled: true },
+  settings: { provider: 'groq', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, strictCase: false, snapEnabled: true, locale: 'en' },
   region: null,
   loading: true,
 
   bootstrap: async () => {
     const [projects, settings] = await Promise.all([window.api.listProjects(), window.api.getSettings()])
+    setCoreLocale(settings.locale)
     set({ projects, settings, loading: false })
   },
   refreshProjects: async () => set({ projects: await window.api.listProjects() }),
   openProject: async (id, view = 'editor') => {
     const [project, segments] = await Promise.all([window.api.getProject(id), window.api.listSegments(id)])
-    if (!project) throw new Error('项目不存在或已被删除')
+    if (!project) throw new Error(t('error.projectMissing'))
     const hasSavedRegion = project.last_region_end > project.last_region_start
     const fallback = segments[0] ? { start: segments[0].start_time, end: segments[0].end_time } : null
     set({
@@ -63,6 +66,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   setSettings: (settings) => set({ settings }),
+  setLocale: async (locale) => {
+    setCoreLocale(locale)
+    const settings = { ...get().settings, locale }
+    set({ settings })
+    try {
+      await window.api.saveSettings(settings)
+    } catch (error) {
+      console.error('[Dicto] 保存语言设置失败：', error)
+    }
+  },
   setCurrentProject: (currentProject) => set({ currentProject }),
   refreshSegments: async () => {
     const project = get().currentProject

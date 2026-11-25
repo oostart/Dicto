@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Scissors } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import { useT } from '../i18n/useT'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
 import type { Segment } from '../types'
 import { clamp, formatTime, formatTimePrecise, parseTimeInput } from '../utils/format'
@@ -11,6 +12,7 @@ const ROW1_MAX = 420
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
+  const t = useT()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
   // 键盘 Tab 重播时需要读取当前选中句，避免把监听器绑到会频繁变化的状态上
   const activeSegmentRef = useRef<Segment | null>(null)
@@ -154,7 +156,7 @@ export default function SubtitleEditor() {
       .then(() => refreshSegments())
       .catch((reason) => {
         persistedTimesRef.current.delete(id)
-        setError(reason instanceof Error ? reason.message : '句子时间保存失败')
+        setError(reason instanceof Error ? reason.message : t('editor.timeSaveFailed'))
       })
   }
 
@@ -179,7 +181,7 @@ export default function SubtitleEditor() {
       await window.api.updateSegment(activeSegment.id, text)
       await refreshSegments()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '字幕文本保存失败')
+      setError(reason instanceof Error ? reason.message : t('editor.textSaveFailed'))
       await refreshSegments()
     }
   }
@@ -200,7 +202,7 @@ export default function SubtitleEditor() {
         setRegion({ start: target.start_time, end: target.end_time })
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '拆分句子失败')
+      setError(reason instanceof Error ? reason.message : t('editor.splitFailed'))
     } finally {
       setBusy(false)
     }
@@ -220,7 +222,7 @@ export default function SubtitleEditor() {
         setRegion({ start: merged.start_time, end: merged.end_time })
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '合并句子失败')
+      setError(reason instanceof Error ? reason.message : t('editor.mergeFailed'))
     } finally {
       setBusy(false)
     }
@@ -255,30 +257,30 @@ export default function SubtitleEditor() {
       >
         <aside className="panel col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden">
           <div className="flex shrink-0 items-center gap-1.5 border-b border-[#eceef3] px-2.5 py-2">
-            <button className="icon-btn -ml-1 h-8 w-8" onClick={goLibrary} title="返回练习库"><ArrowLeft size={17} /></button>
-            <span className="text-[10px] font-medium text-muted">返回练习库</span>
+            <button className="icon-btn -ml-1 h-8 w-8" onClick={goLibrary} title={t('editor.backToLibrary')}><ArrowLeft size={17} /></button>
+            <span className="text-[10px] font-medium text-muted">{t('editor.backToLibrary')}</span>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
             <h1 className="break-words text-[15px] font-bold leading-6">{project.title}</h1>
-            <p className="mt-1 text-[10px] text-muted">时长 {formatTime(mediaDuration, true)} · {localSegments.length} 句</p>
+            <p className="mt-1 text-[10px] text-muted">{t('editor.durationAndSegments', { duration: formatTime(mediaDuration, true), count: localSegments.length })}</p>
 
             <div className="mt-4 rounded-lg bg-[#f7f8fb] p-2.5">
-              <p className="text-[10px] font-semibold text-muted">快捷键</p>
+              <p className="text-[10px] font-semibold text-muted">{t('editor.shortcuts')}</p>
               <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
-                <li>Space 播放 / 暂停</li>
-                <li>Tab 重播当前句</li>
-                <li>← → 前后 1 秒，加 Shift 0.1 秒</li>
-                <li>Shift + 拖动标尺 框选练习区间</li>
-                <li>Ctrl + 滚轮 缩放时间轴</li>
-                <li>双击字幕块 试听此句</li>
+                <li>{t('editor.shortcutSpace')}</li>
+                <li>{t('editor.shortcutTab')}</li>
+                <li>{t('editor.shortcutArrows')}</li>
+                <li>{t('editor.shortcutShiftDrag')}</li>
+                <li>{t('editor.shortcutCtrlWheel')}</li>
+                <li>{t('editor.shortcutDoubleClick')}</li>
               </ul>
             </div>
           </div>
 
           <div className="shrink-0 border-t border-[#eceef3] p-3">
             <button className="btn-accent w-full" disabled={!segments.length || !region} onClick={() => void startPractice()}>
-              确认并开始练习<ChevronRight size={17} />
+              {t('editor.startPractice')}<ChevronRight size={17} />
             </button>
           </div>
         </aside>
@@ -346,6 +348,7 @@ function SegmentInspector({
 }: InspectorProps) {
   const [text, setText] = useState(segment?.text ?? '')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const t = useT()
 
   useEffect(() => {
     setText(segment?.text ?? '')
@@ -372,8 +375,8 @@ function SegmentInspector({
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
         <ListChecks size={24} className="text-[#b4bac7]" />
-        <p className="mt-3 text-xs font-medium text-[#616b7f]">点击上方字幕块开始校对</p>
-        <p className="mt-1.5 text-[11px] leading-5 text-muted">拖动块边缘调整音频范围，双击块试听</p>
+        <p className="mt-3 text-xs font-medium text-[#616b7f]">{t('editor.emptyTitle')}</p>
+        <p className="mt-1.5 text-[11px] leading-5 text-muted">{t('editor.emptyHint')}</p>
       </div>
     )
   }
@@ -384,12 +387,12 @@ function SegmentInspector({
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <ListChecks size={16} className="text-accent" />
-            <h2 className="truncate text-sm font-bold">第 {index + 1} <span className="text-[11px] font-normal text-muted">/ {total} 句</span></h2>
+            <h2 className="truncate text-sm font-bold">{t('editor.segmentOf', { index: index + 1, total })}</h2>
           </div>
           <div className="flex items-center overflow-hidden rounded-lg border border-[#e2e5ed] bg-white">
-            <button type="button" disabled={index <= 0} onClick={(event) => { event.currentTarget.blur(); onPrev() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="上一句"><ChevronLeft size={14} /></button>
+            <button type="button" disabled={index <= 0} onClick={(event) => { event.currentTarget.blur(); onPrev() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title={t('editor.prevSegment')}><ChevronLeft size={14} /></button>
             <span className="h-3 w-px bg-[#e9ebf1]" />
-            <button type="button" disabled={index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onNext() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title="下一句"><ChevronRight size={14} /></button>
+            <button type="button" disabled={index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onNext() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title={t('editor.nextSegment')}><ChevronRight size={14} /></button>
           </div>
         </div>
         <p className="mt-1 font-mono text-[10px] text-muted">{formatTimePrecise(segment.start_time)} — {formatTimePrecise(segment.end_time)}</p>
@@ -415,25 +418,25 @@ function SegmentInspector({
           />
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />光标处拆分</button>
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />合并下一句</button>
+          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />{t('editor.splitHere')}</button>
+          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />{t('editor.mergeNext')}</button>
         </div>
 
         <div className="mt-4 rounded-xl bg-[#f7f8fb] p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold text-muted">时间范围</span>
-            <span className="font-mono text-[10px] text-[#5a6478]">时长 {(segment.end_time - segment.start_time).toFixed(2)}s</span>
+            <span className="text-[10px] font-semibold text-muted">{t('editor.timeRange')}</span>
+            <span className="font-mono text-[10px] text-[#5a6478]">{t('editor.spanDuration', { seconds: (segment.end_time - segment.start_time).toFixed(2) })}</span>
           </div>
           <div className="mt-2 space-y-1">
             <TimeField
-              label="开始时间"
+              label={t('editor.startTime')}
               value={segment.start_time}
               min={0}
               max={Math.max(0, segment.end_time - MIN_SPAN)}
               onChange={(value, persist) => onTimesChange(value, segment.end_time, persist)}
             />
             <TimeField
-              label="结束时间"
+              label={t('editor.endTime')}
               value={segment.end_time}
               min={segment.start_time + MIN_SPAN}
               max={Math.max(segment.start_time + MIN_SPAN, duration || segment.end_time)}
@@ -441,10 +444,10 @@ function SegmentInspector({
             />
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-muted">
-            <span>上一句间隔 {gapPrev === null ? '—' : `${gapPrev.toFixed(2)}s`}</span>
-            <span>下一句间隔 {gapNext === null ? '—' : `${gapNext.toFixed(2)}s`}</span>
+            <span>{t('editor.gapPrev', { value: gapPrev === null ? '—' : `${gapPrev.toFixed(2)}s` })}</span>
+            <span>{t('editor.gapNext', { value: gapNext === null ? '—' : `${gapNext.toFixed(2)}s` })}</span>
           </div>
-          <p className="mt-2 text-[10px] leading-4 text-muted">按住时间左右拖动微调，双击输入数字</p>
+          <p className="mt-2 text-[10px] leading-4 text-muted">{t('editor.timeDragHint')}</p>
         </div>
       </div>
     </div>
@@ -460,6 +463,7 @@ interface TimeFieldProps {
 }
 
 function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
+  const t = useT()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const dragRef = useRef<{ clientX: number; origin: number; latest: number; moved: boolean } | null>(null)
@@ -532,14 +536,14 @@ function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
             else if (event.key === 'Escape') setEditing(false)
           }}
           className="w-[104px] rounded-md border border-accent bg-white px-2 py-1 text-right font-mono text-sm font-semibold text-ink outline-none"
-          title="输入秒数（12.34）或 分:秒（01:12.34）"
+          title={t('editor.timeInputHint')}
         />
       ) : (
         <button
           type="button"
           onMouseDown={startDrag}
           onDoubleClick={openEditor}
-          title="按住左右拖动微调，双击输入数字"
+          title={t('editor.timeDragHint')}
           className="-mr-1 cursor-ew-resize select-none rounded-md px-1.5 py-1 font-mono text-sm font-semibold text-ink transition hover:bg-white hover:text-accent hover:ring-1 hover:ring-[#d9ddea]"
         >
           {formatTimePrecise(value)}

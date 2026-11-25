@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import WaveSurfer from 'wavesurfer.js'
 import { AlertTriangle, AudioLines, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
+import { useT } from '../i18n/useT'
 import { clamp, formatTime } from '../utils/format'
 import { PLAYBACK_RATES } from '../utils/playback'
 import { computeWaveformPeak, renderWaveformEnvelope } from '../utils/waveform'
@@ -38,6 +39,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   { project, segments, region, activeSegmentId, revealedIds, revealAll, onSelectSegment, playbackRate, onPlaybackRateChange },
   ref,
 ) {
+  const t = useT()
   const scrollRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const waveHostRef = useRef<HTMLDivElement>(null)
@@ -132,7 +134,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       // 练习页不循环：读到区间末尾立即停下
       if (active && wavesurfer.isPlaying() && time >= active.end - 0.025) wavesurfer.pause()
     })
-    wavesurfer.on('error', (error) => setLoadError(error instanceof Error ? error.message : '音频波形加载失败'))
+    wavesurfer.on('error', (error) => setLoadError(error instanceof Error ? error.message : t('player.waveformFailed')))
 
     return () => {
       wavesurfer.destroy()
@@ -264,8 +266,8 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     <section className="flex min-h-0 flex-1 flex-col gap-3">
       {project.source_path && project.source_exists === false && (
         <div className="flex shrink-0 items-center justify-between gap-3 rounded-xl bg-amber-400/10 px-4 py-2 text-xs text-amber-200/90">
-          <span className="flex items-center gap-2"><AlertTriangle size={14} />原始文件缺失，已切换为本地缓存音频</span>
-          <button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>重新定位</button>
+          <span className="flex items-center gap-2"><AlertTriangle size={14} />{t('player.sourceMissing')}</span>
+          <button className="font-semibold underline underline-offset-2" onClick={() => void relocate()}>{t('player.relocate')}</button>
         </div>
       )}
       {mediaWarning && <div className="shrink-0 rounded-xl bg-amber-400/10 px-4 py-2 text-xs text-amber-200/90">{mediaWarning}</div>}
@@ -279,7 +281,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
             playsInline
             preload="auto"
             className="h-full w-full object-contain"
-            onError={() => { setUseOriginal(false); setMediaWarning('视频无法解码，已自动使用抽离后的音频继续练习') }}
+            onError={() => { setUseOriginal(false); setMediaWarning(t('player.videoFallbackPractice')) }}
           />
         </div>
       ) : (
@@ -288,11 +290,11 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
             ref={mediaRef}
             src={mediaUrl}
             className="hidden"
-            onError={() => { if (useOriginal) { setUseOriginal(false); setMediaWarning('原媒体无法播放，已自动使用缓存音频') } }}
+            onError={() => { if (useOriginal) { setUseOriginal(false); setMediaWarning(t('timeline.mediaFallback')) } }}
           />
           <div className="glass-panel relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
             <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_20%_10%,rgba(81,103,246,0.28),transparent_70%),radial-gradient(50%_45%_at_85%_85%,rgba(36,180,126,0.22),transparent_70%)]" />
-            <div className="relative flex flex-col items-center text-white/60"><AudioLines size={38} /><p className="mt-3 text-sm">音频练习 · 跟随音轨听写</p></div>
+            <div className="relative flex flex-col items-center text-white/60"><AudioLines size={38} /><p className="mt-3 text-sm">{t('practice.audioOnlyStage')}</p></div>
           </div>
         </>
       )}
@@ -311,7 +313,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
               <div ref={waveHostRef} className="relative z-10 h-full w-full" />
               {!ready && !loadError && (
                 <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0b1020]/70 text-xs text-white/70">
-                  <Loader2 size={17} className="mr-2 animate-spin" />正在绘制音频波形…
+                  <Loader2 size={17} className="mr-2 animate-spin" />{t('player.drawingWaveform')}
                 </div>
               )}
               {loadError && <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0b1020]/85 px-6 text-center text-xs text-red-300">{loadError}</div>}
@@ -353,7 +355,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
                 )
               })}
               {!segments.length && (
-                <div className="absolute inset-0 flex items-center justify-center text-[10px] text-white/35">暂无字幕</div>
+                <div className="absolute inset-0 flex items-center justify-center text-[10px] text-white/35">{t('timeline.noSubtitles')}</div>
               )}
             </div>
 
@@ -374,17 +376,17 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
 
         <div className="flex items-center justify-between border-t border-white/10 px-3 py-2">
           <div className="flex items-center gap-1">
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title="从区间起点重播 (Tab)"><RotateCcw size={16} /></button>
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title="快退 3 秒 (Ctrl + ←)"><SkipBack size={17} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title={t('player.replayTab')}><RotateCcw size={16} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title={t('player.back3Ctrl')}><SkipBack size={17} /></button>
             <button
               onClick={(event) => { event.currentTarget.blur(); toggle() }}
               disabled={!ready}
               className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#0b1020] transition hover:bg-white/80 disabled:opacity-40"
-              title="播放 / 暂停 (Ctrl + Space)"
+              title={t('player.playPauseCtrl')}
             >
               {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
             </button>
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title="快进 3 秒 (Ctrl + →)"><SkipForward size={17} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title={t('player.forward3Ctrl')}><SkipForward size={17} /></button>
             <div className="ml-3 font-mono text-[11px] tabular-nums text-white/50">
               <span className="text-white">{formatTime(currentTime, true)}</span>
               <span className="mx-1.5 text-white/25">/</span>
@@ -393,9 +395,9 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
           </div>
           <div className="flex items-center gap-2">
             <div className="flex items-center rounded-lg bg-white/10 p-1">
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30" disabled={!ready || zoomIndex <= 0} onClick={() => applyZoom(ZOOM_STEPS[Math.max(0, zoomIndex - 1)])} title="缩小波形"><ZoomOut size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30" disabled={!ready || zoomIndex <= 0} onClick={() => applyZoom(ZOOM_STEPS[Math.max(0, zoomIndex - 1)])} title={t('player.zoomOutWave')}><ZoomOut size={13} /></button>
               <span className="w-9 text-center font-mono text-[10px] font-semibold tabular-nums text-white/70">{zoomLabel}</span>
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30" disabled={!ready || zoomIndex >= ZOOM_STEPS.length - 1} onClick={() => applyZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, zoomIndex + 1)])} title="放大波形"><ZoomIn size={13} /></button>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-white/60 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30" disabled={!ready || zoomIndex >= ZOOM_STEPS.length - 1} onClick={() => applyZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, zoomIndex + 1)])} title={t('player.zoomInWave')}><ZoomIn size={13} /></button>
             </div>
             <div className="flex items-center rounded-lg bg-white/10 p-1">
               {PLAYBACK_RATES.map((rate) => (

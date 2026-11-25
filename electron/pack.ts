@@ -5,6 +5,7 @@ import path from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { PackEntry, PackManifest, PackMediaInfo, PackPreview, Project, Segment } from '../src/types'
 import { createProject, deleteProject, insertSegments, saveRegion } from './db'
+import { tm } from './i18n'
 import { projectFolderName, projectFolderRelPath, safeFileName } from './paths'
 
 const MAGIC = 'LWPK'
@@ -33,30 +34,30 @@ interface PackBlob {
 
 function readPackManifest(packPath: string): { manifest: PackManifest; blobOffset: number } {
   const stat = fs.statSync(packPath)
-  if (stat.size < 9) throw new Error('分享包已损坏')
+  if (stat.size < 9) throw new Error(tm('error.packCorrupt'))
   const fd = fs.openSync(packPath, 'r')
   try {
     const head = Buffer.alloc(9)
     fs.readSync(fd, head, 0, 9, 0)
-    if (head.toString('ascii', 0, 4) !== MAGIC) throw new Error('不是有效的 Dicto 分享包')
-    if (head[4] > PACK_VERSION) throw new Error('分享包版本过新，请升级 Dicto')
+    if (head.toString('ascii', 0, 4) !== MAGIC) throw new Error(tm('error.packInvalid'))
+    if (head[4] > PACK_VERSION) throw new Error(tm('error.packTooNew'))
     const headerLength = head.readUInt32BE(5)
-    if (headerLength <= 0 || headerLength > MAX_HEADER_BYTES || 9 + headerLength > stat.size) throw new Error('分享包已损坏')
+    if (headerLength <= 0 || headerLength > MAX_HEADER_BYTES || 9 + headerLength > stat.size) throw new Error(tm('error.packCorrupt'))
     const header = Buffer.alloc(headerLength)
     fs.readSync(fd, header, 0, headerLength, 9)
     let manifest: PackManifest
     try {
       manifest = JSON.parse(header.toString('utf8')) as PackManifest
     } catch {
-      throw new Error('分享包已损坏')
+      throw new Error(tm('error.packCorrupt'))
     }
     if (manifest?.format !== PACK_FORMAT || !manifest.project || !Array.isArray(manifest.segments) || !Array.isArray(manifest.entries)) {
-      throw new Error('分享包已损坏')
+      throw new Error(tm('error.packCorrupt'))
     }
     const invalidEntry = manifest.entries.some((entry) => (entry.name !== 'media' && entry.name !== 'audio') || !Number.isFinite(entry.size) || entry.size < 0)
     const blobOffset = 9 + headerLength
     const total = manifest.entries.reduce((sum, entry) => sum + entry.size, 0)
-    if (invalidEntry || blobOffset + total !== stat.size) throw new Error('分享包已损坏')
+    if (invalidEntry || blobOffset + total !== stat.size) throw new Error(tm('error.packCorrupt'))
     return { manifest, blobOffset }
   } finally {
     fs.closeSync(fd)
@@ -86,7 +87,7 @@ export async function exportPack(
   onProgress: (progress: number, message: string) => void,
 ): Promise<void> {
   const { project, segments, source, audio } = payload
-  if (!fs.existsSync(audio.path)) throw new Error('项目缓存音频缺失，无法导出')
+  if (!fs.existsSync(audio.path)) throw new Error(tm('error.audioMissing'))
 
   const blobs: PackBlob[] = []
   if (source && fs.existsSync(source.path)) {
@@ -137,7 +138,7 @@ export async function exportPack(
 
   const output = fs.createWriteStream(partPath)
   try {
-    onProgress(0, '正在写入分享包…')
+    onProgress(0, tm('progress.writingPack'))
     const meta = Buffer.alloc(9)
     meta.write(MAGIC, 0, 'ascii')
     meta[4] = PACK_VERSION
@@ -147,8 +148,8 @@ export async function exportPack(
 
     for (const blob of blobs) {
       const message = blob.name === 'audio'
-        ? '正在打包音频…'
-        : source?.kind === 'video' ? '正在打包原始视频…' : '正在打包原始音频…'
+        ? tm('progress.packingAudio')
+        : source?.kind === 'video' ? tm('progress.packingVideo') : tm('progress.packingOriginalAudio')
       await pipeBlob(blob.path, output, (bytes) => {
         written += bytes
         report(message)
@@ -159,11 +160,11 @@ export async function exportPack(
     const flushed = finished(output)
     await flushed
     fs.renameSync(partPath, targetPath)
-    onProgress(100, '分享包已生成')
+    onProgress(100, tm('progress.packDone'))
   } catch (error) {
     output.destroy()
     fs.rmSync(partPath, { force: true })
-    throw error instanceof Error ? error : new Error('导出失败')
+    throw error instanceof Error ? error : new Error(tm('error.exportFailed'))
   }
 }
 
@@ -173,10 +174,10 @@ export async function importPack(
   onProgress: (progress: number, message: string) => void,
 ): Promise<string> {
   const { manifest, blobOffset } = readPackManifest(packPath)
-  if (!manifest.entries.some((entry) => entry.name === 'audio')) throw new Error('分享包缺少音频数据')
+  if (!manifest.entries.some((entry) => entry.name === 'audio')) throw new Error(tm('error.packNoAudio'))
 
   const id = randomUUID()
-  const title = String(manifest.project.title ?? '').trim() || '未命名材料'
+  const title = String(manifest.project.title ?? '').trim() || tm('pack.untitled')
   const projectDir = path.join(dataDir, 'projects', projectFolderName(title, id))
   fs.mkdirSync(projectDir, { recursive: true })
 
@@ -197,7 +198,7 @@ export async function importPack(
       if (entry.name === 'media') {
         const fileName = uniqueFileName(projectDir, manifest.media?.file_name ?? 'source')
         sourcePath = path.join(projectDir, fileName)
-        const message = manifest.media?.kind === 'video' ? '正在还原原视频…' : '正在还原原始音频…'
+        const message = manifest.media?.kind === 'video' ? tm('progress.restoringVideo') : tm('progress.restoringAudio')
         await extractRange(packPath, offset, entry.size, sourcePath, (bytes) => {
           copied += bytes
           report(message)
@@ -205,13 +206,13 @@ export async function importPack(
       } else {
         await extractRange(packPath, offset, entry.size, path.join(projectDir, 'audio.wav'), (bytes) => {
           copied += bytes
-          report('正在还原音频…')
+          report(tm('progress.restoringAudioTrack'))
         })
       }
       offset += entry.size
     }
 
-    report('正在写入数据库…', true)
+    report(tm('progress.savingDatabase'), true)
     const duration = Number.isFinite(manifest.project.duration) && manifest.project.duration > 0
       ? manifest.project.duration
       : Math.max(0, ...manifest.segments.map((segment) => segment.end))
@@ -232,12 +233,12 @@ export async function importPack(
       text: String(segment.text ?? ''),
       is_edited: segment.edited ? 1 : 0,
     })))
-    onProgress(100, '导入完成')
+    onProgress(100, tm('progress.importDone'))
     return id
   } catch (error) {
     deleteProject(id)
     fs.rmSync(projectDir, { recursive: true, force: true })
-    throw error instanceof Error ? error : new Error('导入失败')
+    throw error instanceof Error ? error : new Error(tm('error.importFailed'))
   }
 }
 

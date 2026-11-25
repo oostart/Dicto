@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { tm } from './i18n'
 
 // 数据目录位置记录在固定的 userData 下，不随数据本身移动
 const LOCATION_FILE = 'data-location.json'
@@ -131,11 +132,11 @@ export function compareDirs(from: string, to: string): { ok: boolean; reason?: s
   for (const file of source) {
     const target = path.join(to, file.rel)
     if (!fs.existsSync(target)) {
-      return { ok: false, reason: `缺少文件：${file.rel}`, fileCount: source.length, totalBytes }
+      return { ok: false, reason: tm('error.copyMissingFile', { path: file.rel }), fileCount: source.length, totalBytes }
     }
     const size = fs.statSync(target).size
     if (size !== file.size) {
-      return { ok: false, reason: `文件大小不一致：${file.rel}`, fileCount: source.length, totalBytes }
+      return { ok: false, reason: tm('error.copySizeMismatch', { path: file.rel }), fileCount: source.length, totalBytes }
     }
     totalBytes += size
   }

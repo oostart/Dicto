@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, Headphones, Loader2, RotateCcw, Target } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
+import { useT } from '../i18n/useT'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
 import DictationHeader from './practice/DictationHeader'
 import DictationSlots from './practice/DictationSlots'
@@ -9,6 +10,7 @@ import { useDictationSession } from '../hooks/useDictationSession'
 
 export default function DictationArena() {
   const { currentProject: project, segments, region, setRegion, setView, settings } = useAppStore()
+  const t = useT()
   const playerRef = useRef<WaveformPlayerHandle>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
@@ -99,9 +101,9 @@ export default function DictationArena() {
 
             <section className="glass-panel relative flex min-h-0 flex-col overflow-hidden" onClick={() => inputRef.current?.focus()}>
               <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-6">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white/85"><Headphones size={15} className="text-accent" />听音，默写你听到的内容</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-white/85"><Headphones size={15} className="text-accent" />{t('practice.listen')}</div>
                 <div className="flex items-center gap-2">
-                  {ordered.length > 0 && <span className="text-[10px] text-white/50">第 {session.activeIndex + 1} / {ordered.length} 段</span>}
+                  {ordered.length > 0 && <span className="text-[10px] text-white/50">{t('practice.segmentProgress', { index: session.activeIndex + 1, total: ordered.length })}</span>}
                 </div>
               </div>
               <div className="h-0.5 bg-white/10"><div className="h-full bg-mint transition-all duration-300" style={{ width: `${session.totalChars ? (session.typedCount / session.totalChars) * 100 : 0}%` }} /></div>
@@ -123,15 +125,15 @@ export default function DictationArena() {
                   onChange={session.handleInputChange}
                 />
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center p-10 text-center"><Target size={28} className="text-white/40" /><p className="mt-4 text-sm font-semibold">当前区间没有对应字幕</p><p className="mt-2 text-xs text-white/55">请返回校对页，重新选择包含字幕的练习区间</p><button className="mt-5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/20" onClick={exitPractice}>返回选择句子</button></div>
+                <div className="flex flex-1 flex-col items-center justify-center p-10 text-center"><Target size={28} className="text-white/40" /><p className="mt-4 text-sm font-semibold">{t('practice.noSegmentTitle')}</p><p className="mt-2 text-xs text-white/55">{t('practice.noSegmentHint')}</p><button className="mt-5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-medium text-white hover:bg-white/20" onClick={exitPractice}>{t('practice.backToSelect')}</button></div>
               )}
 
               {session.completed && (
                 <div className="glass-panel absolute inset-x-6 bottom-6 z-10 flex items-center justify-between p-5">
-                  <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{session.finishedEarly ? '本次练习已记录' : '这一遍听写完成'}</p><p className="mt-1 text-xs text-white/60">{session.wpm} WPM{session.saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />保存中</span>}</p></div></div>
+                  <div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-mint"><CheckCircle2 size={23} /></div><div><p className="text-sm font-bold">{session.finishedEarly ? t('practice.recorded') : t('practice.completed')}</p><p className="mt-1 text-xs text-white/60">{session.wpm} WPM{session.saving && <span className="ml-2 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />{t('practice.saving')}</span>}</p></div></div>
                   <div className="flex gap-2">
-                    <button className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20" onClick={(event) => { event.stopPropagation(); session.reset() }}><RotateCcw size={14} />再练一次</button>
-                    {session.activeIndex < ordered.length - 1 && <button className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0b1020] transition hover:bg-white/85" onClick={(event) => { event.stopPropagation(); session.browseTo(session.activeIndex + 1) }}>下一段<ArrowRight size={14} /></button>}
+                    <button className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20" onClick={(event) => { event.stopPropagation(); session.reset() }}><RotateCcw size={14} />{t('practice.practiceAgain')}</button>
+                    {session.activeIndex < ordered.length - 1 && <button className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0b1020] transition hover:bg-white/85" onClick={(event) => { event.stopPropagation(); session.browseTo(session.activeIndex + 1) }}>{t('practice.nextSegment')}<ArrowRight size={14} /></button>}
                   </div>
                 </div>
               )}

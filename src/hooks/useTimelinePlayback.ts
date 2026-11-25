@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import type { Project, Region } from '../types'
+import { useT } from '../i18n/useT'
 import { clamp } from '../utils/format'
 import { computeWaveformPeak, renderWaveformEnvelope } from '../utils/waveform'
 
@@ -19,6 +20,7 @@ interface Options {
 
 // 校对页时间轴的播放核心：WaveSurfer 实例、播放状态与区间播放
 export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRate, audioHeight, videoRef, waveRef, regionRef, scrollTimeIntoView }: Options) {
+  const t = useT()
   const wavesurferRef = useRef<WaveSurfer | null>(null)
   const stopAtRef = useRef<number | null>(null)
   const peakRef = useRef(0)
@@ -107,7 +109,7 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     })
     wavesurfer.on('timeupdate', paintTime)
     wavesurfer.on('audioprocess', paintTime)
-    wavesurfer.on('error', (error) => setLoadError(error instanceof Error ? error.message : '音频波形加载失败'))
+    wavesurfer.on('error', (error) => setLoadError(error instanceof Error ? error.message : t('player.waveformFailed')))
 
     return () => {
       stopAtRef.current = null
