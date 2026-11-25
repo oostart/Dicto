@@ -210,13 +210,19 @@ export default function DictationArena() {
     }, 40)
   }, [ordered, setRegion, clearAdvanceTimer])
 
-  const browseTo = (index: number) => {
+  const browseTo = useCallback((index: number) => {
     if (completed) {
       setCompleted(false)
       setFinishedEarly(false)
     }
     goToSegment(index)
-  }
+  }, [completed, goToSegment])
+
+  // 点击字幕块：按 id 找到段落序号，复用上一段/下一段的切换逻辑
+  const selectSegmentById = useCallback((segmentId: number) => {
+    const index = ordered.findIndex((segment) => segment.id === segmentId)
+    if (index >= 0) browseTo(index)
+  }, [ordered, browseTo])
 
   const reset = () => {
     clearAdvanceTimer()
@@ -403,6 +409,7 @@ export default function DictationArena() {
               activeSegmentId={activeSegment?.id ?? null}
               revealedIds={revealedIds}
               revealAll={completed}
+              onSelectSegment={selectSegmentById}
               playbackRate={playbackRate}
               onPlaybackRateChange={setPlaybackRate}
             />

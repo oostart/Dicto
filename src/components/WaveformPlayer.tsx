@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import { AlertTriangle, AudioLines, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
@@ -23,6 +23,7 @@ interface Props {
   revealedIds: Set<number>
   /** 整轮练习完成，全部解除模糊 */
   revealAll: boolean
+  onSelectSegment: (segmentId: number) => void
   playbackRate: number
   onPlaybackRateChange: (rate: number) => void
 }
@@ -33,7 +34,7 @@ const ZOOM_STEPS = [20, 30, 40, 60, 80, 120]
 const DEFAULT_ZOOM = 40
 
 const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function WaveformPlayer(
-  { project, segments, region, activeSegmentId, revealedIds, revealAll, playbackRate, onPlaybackRateChange },
+  { project, segments, region, activeSegmentId, revealedIds, revealAll, onSelectSegment, playbackRate, onPlaybackRateChange },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -67,12 +68,6 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   // 有视频时直接由视频提供画面与声音，避免双媒体元素被 Chromium 省电策略暂停
   const mediaUrl = canShowVideo && project.source_url ? project.source_url : project.audio_url
   const totalDuration = duration > 0 ? duration : project.duration
-
-  const visibleSegments = useMemo(() => {
-    if (!segments.length) return []
-    if (!region || region.end <= region.start) return segments
-    return segments.filter((segment) => segment.end_time > region.start && segment.start_time < region.end)
-  }, [segments, region?.start, region?.end])
 
   const scrollToRange = (start: number, end: number, smooth = true) => {
     const viewport = scrollRef.current
@@ -338,30 +333,43 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
               {loadError && <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0b1020]/85 px-6 text-center text-xs text-red-300">{loadError}</div>}
             </div>
 
-            {/* 字幕轨：默认模糊，默写完成后解除 */}
+            {/* 字幕轨：全部句子；未默写完成保持模糊，已完成的句子清晰并显示绿色 */}
             <div className="relative border-t border-white/10 bg-white/[0.03]" style={{ height: SUBTITLE_HEIGHT }}>
-              {visibleSegments.map((segment) => {
+              {segments.map((segment) => {
                 const active = segment.id === activeSegmentId
-                const blurred = !revealAll && !revealedIds.has(segment.id)
+                const done = revealedIds.has(segment.id)
+                const blurred = !revealAll && !done
                 return (
-                  <div
+                  <button
                     key={segment.id}
-                    className={`pointer-events-none absolute inset-y-1 overflow-hidden rounded-md border px-1.5 py-1 transition ${
-                      active ? 'border-white/35 bg-white/15' : 'border-white/10 bg-white/[0.07]'
-                    }`}
+                    type="button"
+                    title={`${segment.text}\n${formatTime(segment.start_time, true)} — ${formatTime(segment.end_time, true)}`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      event.currentTarget.blur()
+                      onSelectSegment(segment.id)
+                    }}
+                    className={`absolute inset-y-1 overflow-hidden rounded-md border px-1.5 py-1 text-left transition ${
+                      done
+                        ? 'border-mint/40 bg-mint/[0.12] hover:bg-mint/[0.2]'
+                        : 'border-white/10 bg-white/[0.07] hover:border-white/25 hover:bg-white/[0.12]'
+                    } ${active ? 'ring-1 ring-white/30' : ''}`}
                     style={{
                       left: segment.start_time * pxPerSec,
                       width: Math.max(2, (segment.end_time - segment.start_time) * pxPerSec),
                     }}
                   >
-                    <p className={`line-clamp-2 text-[11px] leading-4 transition ${blurred ? 'select-none text-white/80 blur-[4px]' : 'text-white/90'}`}>
+                    <p className={`line-clamp-2 text-[11px] leading-4 transition ${
+                      blurred ? 'select-none text-white/80 blur-[4px]' : done ? 'text-mint/90' : 'text-white/90'
+                    }`}>
                       {segment.text}
                     </p>
-                  </div>
+                  </button>
                 )
               })}
-              {!visibleSegments.length && (
-                <div className="absolute inset-0 flex items-center justify-center text-[10px] text-white/35">当前区间没有字幕</div>
+              {!segments.length && (
+                <div className="absolute inset-0 flex items-center justify-center text-[10px] text-white/35">暂无字幕</div>
               )}
             </div>
 
