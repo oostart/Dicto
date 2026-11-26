@@ -4,7 +4,11 @@
   "description": "本地音视频精听与听写训练应用",
   "main": "out/main/main.js",
   "author": "Dicto",
-  "license": "MIT",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oostart/Dicto.git"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
