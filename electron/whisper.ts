@@ -26,6 +26,7 @@ export async function transcribeAudio(
   settings: Pick<AppSettings, 'provider' | 'apiKey' | 'qwenApiKey' | 'localModel'>,
   dataDir: string,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<WhisperSegment[]> {
   const provider = settings.provider
   const maxFileSize = provider === 'local' ? Number.MAX_SAFE_INTEGER : provider === 'qwen' ? QWEN_MAX_FILE_SIZE : GROQ_MAX_FILE_SIZE
@@ -43,10 +44,10 @@ export async function transcribeAudio(
         const index = nextIndex++
         const chunk = chunks[index]
         const segments = provider === 'local'
-          ? await requestLocalWhisper(chunk.path, settings.localModel, dataDir)
+          ? await requestLocalWhisper(chunk.path, settings.localModel, dataDir, signal)
           : provider === 'qwen'
-            ? await requestQwen(chunk.path, settings.qwenApiKey)
-            : (await requestWhisper(chunk.path, settings.apiKey)).segments ?? []
+            ? await requestQwen(chunk.path, settings.qwenApiKey, signal)
+            : (await requestWhisper(chunk.path, settings.apiKey, signal)).segments ?? []
         results[index] = segments.map((segment) => ({
           start: segment.start + chunk.offset,
           end: segment.end + chunk.offset,
@@ -65,7 +66,7 @@ export async function transcribeAudio(
   }
 }
 
-async function requestWhisper(filePath: string, apiKey: string): Promise<WhisperResponse> {
+async function requestWhisper(filePath: string, apiKey: string, signal?: AbortSignal): Promise<WhisperResponse> {
   const form = new FormData()
   const data = fs.readFileSync(filePath)
   form.append('file', new Blob([data], { type: 'audio/wav' }), path.basename(filePath))
@@ -78,6 +79,7 @@ async function requestWhisper(filePath: string, apiKey: string): Promise<Whisper
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
+    signal,
   })
   if (!response.ok) {
     const body = await response.text()

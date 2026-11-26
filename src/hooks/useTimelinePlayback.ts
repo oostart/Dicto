@@ -1,16 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import type { Project, Region } from '../types'
 import { useT } from '../i18n/useT'
 import { clamp } from '../utils/format'
-import { computeWaveformPeak, renderWaveformEnvelope } from '../utils/waveform'
 
 interface Options {
   project: Project
   mediaUrl: string | undefined
   layoutReady: boolean
   playbackRate: number
-  audioHeight: number
   videoRef: RefObject<HTMLVideoElement>
   waveRef: RefObject<HTMLDivElement>
   regionRef: RefObject<Region | null>
@@ -19,12 +17,10 @@ interface Options {
 }
 
 // 校对页时间轴的播放核心：WaveSurfer 实例、播放状态与区间播放
-export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRate, audioHeight, videoRef, waveRef, regionRef, scrollTimeIntoView }: Options) {
+export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRate, videoRef, waveRef, regionRef, scrollTimeIntoView }: Options) {
   const t = useT()
   const wavesurferRef = useRef<WaveSurfer | null>(null)
   const stopAtRef = useRef<number | null>(null)
-  const peakRef = useRef(0)
-  const audioHeightRef = useRef(audioHeight)
 
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
@@ -40,9 +36,9 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
   durationRef.current = duration
   currentTimeRef.current = currentTime
   playbackRateRef.current = playbackRate
-  audioHeightRef.current = audioHeight
 
-  // 创建 WaveSurfer：视频元素同时作为媒体源，波形容器宽度由时间轴内容宽度决定
+  // 创建 WaveSurfer：只负责解码与播放，波形由 useTimelineWaveform 单独绘制，
+  // 因此给一个 1px 不可见容器，避免它为整段长素材生成超宽 canvas。
   useEffect(() => {
     if (!layoutReady) return
     const container = waveRef.current
@@ -53,12 +49,11 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     setCurrentTime(0)
     setPlaying(false)
     stopAtRef.current = null
-    peakRef.current = 0
     const wavesurfer = WaveSurfer.create({
       container,
       media,
       url: mediaUrl,
-      height: audioHeightRef.current,
+      height: 1,
       waveColor: '#c3cce4',
       progressColor: '#7183ef',
       cursorWidth: 0,
@@ -66,8 +61,6 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
       dragToSeek: false,
       autoScroll: false,
       hideScrollbar: true,
-      fillParent: true,
-      renderFunction: (data, ctx) => renderWaveformEnvelope(data, ctx, peakRef.current),
     })
     wavesurferRef.current = wavesurfer
 
@@ -86,17 +79,6 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     }
     wavesurfer.on('ready', () => {
       const total = wavesurfer.getDuration()
-      // 计算整段音频的全局峰值，避免每块 canvas 各自归一化导致振幅跳变
-      const buffer = wavesurfer.getDecodedData()
-      let peak = 0
-      if (buffer) {
-        const channels: Float32Array[] = []
-        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-          channels.push(buffer.getChannelData(channel))
-        }
-        peak = computeWaveformPeak(channels)
-      }
-      peakRef.current = peak || 1
       setDuration((current) => (Math.abs(current - total) < 0.05 ? current : total))
       setReady(true)
       wavesurfer.setPlaybackRate(playbackRateRef.current, true)
@@ -121,13 +103,6 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
   useEffect(() => {
     wavesurferRef.current?.setPlaybackRate(playbackRate, true)
   }, [playbackRate])
-
-  // 音轨高度变化后按新高度重绘波形（绘制前完成，避免高度滞后一帧）
-  useLayoutEffect(() => {
-    const wavesurfer = wavesurferRef.current
-    if (!ready || !wavesurfer) return
-    wavesurfer.setOptions({ height: audioHeight })
-  }, [audioHeight, ready])
 
   const seekTo = (time: number) => {
     const wavesurfer = wavesurferRef.current
@@ -170,6 +145,15 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     seekTo(wavesurfer.getCurrentTime() + delta)
   }
 
+  const pause = () => {
+    const wavesurfer = wavesurferRef.current
+    if (!wavesurfer) return
+    stopAtRef.current = null
+    if (wavesurfer.isPlaying()) wavesurfer.pause()
+  }
+
+  const getAudioBuffer = () => wavesurferRef.current?.getDecodedData() ?? null
+
   const playSpan = (start: number, end: number) => {
     const wavesurfer = wavesurferRef.current
     if (!wavesurfer || !readyRef.current) return
@@ -186,7 +170,6 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     currentTime,
     duration,
     loadError,
-    wavesurferRef,
     durationRef,
     currentTimeRef,
     seekTo,
@@ -194,5 +177,7 @@ export function useTimelinePlayback({ project, mediaUrl, layoutReady, playbackRa
     restart,
     seekBy,
     playSpan,
+    pause,
+    getAudioBuffer,
   }
 }

@@ -21,10 +21,11 @@ interface QwenResponse {
 
 const QWEN_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation'
 
-export async function requestQwen(filePath: string, apiKey: string): Promise<WhisperSegment[]> {
+export async function requestQwen(filePath: string, apiKey: string, signal?: AbortSignal): Promise<WhisperSegment[]> {
   const data = fs.readFileSync(filePath)
   const response = await net.fetch(QWEN_ENDPOINT, {
     method: 'POST',
+    signal,
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',

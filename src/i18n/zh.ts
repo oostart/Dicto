@@ -81,10 +81,11 @@ export const zh: Record<keyof typeof en, string> = {
   'import.localPrivacy': '识别完全在这台电脑完成，音频不会上传',
   'import.cloudPrivacy': '音频与文本存储在本地；仅音频会发送至 {provider} 识别',
   'import.stageExtract': '抽离音频',
-  'import.stageTranscribe': 'AI 识别对齐',
+  'import.stageTranscribe': '识别对齐',
   'import.stageSave': '写入数据库',
   'import.start': '开始识别',
   'import.backToLibrary': '返回项目库',
+  'import.canceling': '正在取消…',
 
   // 设置
   'settings.title': '偏好设置',
@@ -287,6 +288,7 @@ export const zh: Record<keyof typeof en, string> = {
   'error.splitInvalid': '无法在该位置拆分句子',
   'error.mergeLast': '已经是最后一句',
   'error.localWhisperFailed': '本地 Whisper 请求失败（{status}）',
+  'error.localWhisperRequest': '本地 Whisper 服务异常中断（{detail}），请重试；若反复出现建议改用 base.en 模型',
   'error.localModelTimeout': '本地模型加载超时，请检查模型下载网络或改用小模型',
   'error.pythonStart': '无法启动 Python：{detail}。请安装 Python 3.10+ 和 faster-whisper',
   'error.fasterWhisperMissing': '当前 Python 未安装 faster-whisper，请运行：python -m pip install faster-whisper',

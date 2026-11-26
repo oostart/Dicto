@@ -54,9 +54,10 @@ let dataDir = ''
 let projectsDir = ''
 let configPath = ''
 let dataDirCustom = false
+let activeImport: { controller: AbortController; done: Promise<unknown> } | null = null
 
 const defaultSettings: AppSettings = {
-  provider: 'groq',
+  provider: 'local',
   apiKey: '',
   qwenApiKey: '',
   localModel: 'small.en',
@@ -222,7 +223,7 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', (_event, settings: AppSettings) => {
     const safeSettings: AppSettings = {
-      provider: ['groq', 'qwen', 'local'].includes(settings.provider) ? settings.provider : 'groq',
+      provider: ['groq', 'qwen', 'local'].includes(settings.provider) ? settings.provider : 'local',
       apiKey: settings.apiKey.trim(),
       qwenApiKey: settings.qwenApiKey.trim(),
       localModel: settings.localModel === 'base.en' ? 'base.en' : 'small.en',
@@ -312,27 +313,53 @@ function registerIpcHandlers() {
     const sendProgress = (progress: ImportProgress) => {
       if (!event.sender.isDestroyed()) event.sender.send('import:progress', progress)
     }
+    const controller = new AbortController()
 
-    try {
-      sendProgress({ stage: 'extract', progress: 0, message: tm('progress.extractingAudio') })
-      let duration = await extractAudio(sourcePath, audioPath, (percent) => {
-        sendProgress({ stage: 'extract', progress: percent * 0.35, message: tm('progress.extractingAudio') })
-      })
-      sendProgress({ stage: 'transcribe', progress: 35, message: recognitionMessage })
-      const segments = await transcribeAudio(audioPath, settings, dataDir, (percent) => {
-        sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.6, message: recognitionMessage })
-      })
-      sendProgress({ stage: 'save', progress: 97, message: tm('progress.savingDatabase') })
-      duration = Math.max(duration, ...segments.map((segment) => segment.end))
-      createProject({ id, title: finalTitle, source_path: sourcePath, audio_path: relativeAudioPath, duration })
-      insertSegments(id, segments.map((segment) => ({ start_time: segment.start, end_time: segment.end, text: segment.text })))
-      sendProgress({ stage: 'save', progress: 100, message: tm('progress.importDone') })
-      return decorateProject(getProject(id)!)
-    } catch (error) {
-      deleteProject(id)
-      fs.rmSync(projectMediaDir, { recursive: true, force: true })
-      throw error
+    const run = async (): Promise<Project | null> => {
+      try {
+        sendProgress({ stage: 'extract', progress: 0, message: tm('progress.extractingAudio') })
+        let duration = await extractAudio(sourcePath, audioPath, (percent) => {
+          sendProgress({ stage: 'extract', progress: percent * 0.35, message: tm('progress.extractingAudio') })
+        }, controller.signal)
+        sendProgress({ stage: 'transcribe', progress: 35, message: recognitionMessage })
+        const segments = await transcribeAudio(audioPath, settings, dataDir, (percent) => {
+          sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.6, message: recognitionMessage })
+        }, controller.signal)
+        sendProgress({ stage: 'save', progress: 97, message: tm('progress.savingDatabase') })
+        duration = Math.max(duration, ...segments.map((segment) => segment.end))
+        createProject({ id, title: finalTitle, source_path: sourcePath, audio_path: relativeAudioPath, duration })
+        insertSegments(id, segments.map((segment) => ({ start_time: segment.start, end_time: segment.end, text: segment.text })))
+        sendProgress({ stage: 'save', progress: 100, message: tm('progress.importDone') })
+        return decorateProject(getProject(id)!)
+      } catch (error) {
+        deleteProject(id)
+        try {
+          // ffmpeg/Python 被中止后句柄释放有延迟，Windows 上重试删除避免 EBUSY 掩盖取消结果
+          fs.rmSync(projectMediaDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+        } catch {
+          // 清理失败不覆盖原始错误
+        }
+        // 用户主动取消：清理后返回 null，界面不显示错误
+        if (controller.signal.aborted) return null
+        throw error
+      }
     }
+
+    const job = { controller, done: run() as Promise<unknown> }
+    activeImport = job
+    try {
+      return await job.done
+    } finally {
+      if (activeImport === job) activeImport = null
+    }
+  })
+
+  // 等导入任务完全收尾（磁盘/数据库/Python 进程）再返回，避免立刻重新导入时互相干扰
+  ipcMain.handle('import:cancel', async () => {
+    const job = activeImport
+    if (!job) return
+    job.controller.abort()
+    await job.done.catch(() => {})
   })
 
   ipcMain.on('window:minimize', () => mainWindow?.minimize())

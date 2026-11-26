@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Captions, Magnet, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
 import { useT } from '../i18n/useT'
@@ -10,9 +10,11 @@ import TimelineSubtitleTrack from './timeline/TimelineSubtitleTrack'
 import { useTimelinePlayback } from '../hooks/useTimelinePlayback'
 import { useTimelineZoom, DEFAULT_ZOOM, ZOOM_MIN, ZOOM_MAX } from '../hooks/useTimelineZoom'
 import { useTimelineDrag } from '../hooks/useTimelineDrag'
+import { useTimelineWaveform } from '../hooks/useTimelineWaveform'
 
 export interface SubtitleTimelineHandle {
   toggle: () => void
+  pause: () => void
   seekBy: (delta: number) => void
   restart: () => void
   /** 播放指定区间，到达 end 后自动暂停 */
@@ -30,7 +32,7 @@ interface Props {
   onPlaybackRateChange: (rate: number) => void
   snapEnabled: boolean
   onSnapEnabledChange: (enabled: boolean) => void
-  onActivate: (id: number) => void
+  onActivate: (id: number, options?: { focus?: boolean }) => void
   onRegionChange: (region: Region, persist: boolean) => void
   onTimesChange: (id: number, start: number, end: number, persist: boolean) => void
 }
@@ -72,7 +74,6 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     mediaUrl: media.mediaUrl,
     layoutReady,
     playbackRate,
-    audioHeight,
     videoRef,
     waveRef,
     regionRef,
@@ -87,7 +88,6 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     durationRef: playback.durationRef,
     currentTimeRef: playback.currentTimeRef,
     ready: playback.ready,
-    wavesurferRef: playback.wavesurferRef,
   })
 
   const scrollTimeIntoView = (time: number, smooth = true, margin = 24) => {
@@ -113,6 +113,18 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     snapEnabledRef,
     callbacksRef,
     seekTo: playback.seekTo,
+    onBlockDragStart: playback.pause,
+  })
+
+  // 虚拟化波形：只绘制当前可见窗口，长素材缩放/滚动不再全量重绘
+  const waveform = useTimelineWaveform({
+    ready: playback.ready,
+    getAudioBuffer: playback.getAudioBuffer,
+    projectId: project.id,
+    scrollRef,
+    pxPerSec: zoom.pxPerSec,
+    audioHeight,
+    currentTime: playback.currentTime,
   })
 
   useLayoutEffect(() => {
@@ -146,18 +158,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     }
   }, [])
 
-  // 播放时让播放头保持在视口内
-  useEffect(() => {
-    if (!playback.playing) return
-    const viewport = scrollRef.current
-    if (!viewport) return
-    const x = playback.currentTime * zoom.pxPerSec
-    const start = viewport.scrollLeft
-    const width = viewport.clientWidth
-    if (x < start + 24 || x > start + width - 64) {
-      viewport.scrollLeft = Math.max(0, x - width * 0.3)
-    }
-  }, [playback.currentTime, playback.playing, zoom.pxPerSec])
+  // 播放时不自动跟随播放头（与剪映一致）：用户滚动/拖滚动条后视口保持不动
 
   const activeSegment = segments.find((segment) => segment.id === activeId) ?? null
   const innerWidth = Math.max(1, totalDuration * zoom.pxPerSec)
@@ -182,6 +183,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
 
   useImperativeHandle(ref, () => ({
     toggle: playback.toggle,
+    pause: playback.pause,
     seekBy: playback.seekBy,
     restart: playback.restart,
     playSpan: playback.playSpan,
@@ -267,54 +269,62 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
             <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>{t('timeline.subtitleTrack')}</span></div>
           </div>
 
-          <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-scroll overflow-y-hidden" style={{ cursor: drag.dragging ? 'grabbing' : undefined }}>
-            <div ref={innerRef} className="relative select-none" style={{ width: innerWidth, height: RULER_HEIGHT + audioHeight + SUBTITLE_HEIGHT }}>
-              <TimelineRuler
-                ticks={ticks}
-                pxPerSec={zoom.pxPerSec}
-                height={RULER_HEIGHT}
-                region={region}
-                onSeekPointerDown={drag.beginSeekDrag}
-                onRegionPointerDown={drag.beginRegionDrag}
-              />
+          <div className="relative min-w-0 flex-1">
+            <div ref={scrollRef} className="relative z-10 h-full overflow-x-scroll overflow-y-hidden" style={{ cursor: drag.dragging ? 'grabbing' : undefined }}>
+              <div ref={innerRef} className="relative select-none" style={{ width: innerWidth, height: RULER_HEIGHT + audioHeight + SUBTITLE_HEIGHT }}>
+                <TimelineRuler
+                  ticks={ticks}
+                  pxPerSec={zoom.pxPerSec}
+                  height={RULER_HEIGHT}
+                  region={region}
+                  onSeekPointerDown={drag.beginSeekDrag}
+                  onRegionPointerDown={drag.beginRegionDrag}
+                />
 
-              {/* 音轨 */}
-              <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: audioHeight }} onPointerDown={drag.beginSeekDrag}>
-                <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-[#eef1f7]" />
-                <div ref={waveRef} className="relative z-10 h-full w-full" />
-                {activeSegment && (
+                {/* 音轨：波形由视口固定的 canvas 绘制，这里只保留透明轨道与交互层 */}
+                <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: audioHeight }} onPointerDown={drag.beginSeekDrag}>
+                  <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-[#eef1f7]" />
+                  {activeSegment && (
+                    <div
+                      className="pointer-events-none absolute inset-y-0 z-20 bg-accent/[0.08]"
+                      style={{ left: activeSegment.start_time * zoom.pxPerSec, width: Math.max(1, (activeSegment.end_time - activeSegment.start_time) * zoom.pxPerSec) }}
+                    />
+                  )}
+                  {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">{t('timeline.drawingWaveform')}</div>}
+                </div>
+
+                <TimelineSubtitleTrack
+                  segments={segments}
+                  pxPerSec={zoom.pxPerSec}
+                  activeId={activeId}
+                  height={SUBTITLE_HEIGHT}
+                  lastDragAtRef={drag.lastDragAtRef}
+                  onSeekPointerDown={drag.beginSeekDrag}
+                  onBlockPointerDown={drag.beginBlockDrag}
+                  onPlaySegment={playback.playSpan}
+                />
+
+                {/* 练习区间带（覆盖轨道，不拦截操作） */}
+                {region && (
                   <div
-                    className="pointer-events-none absolute inset-y-0 z-20 bg-accent/[0.08]"
-                    style={{ left: activeSegment.start_time * zoom.pxPerSec, width: Math.max(1, (activeSegment.end_time - activeSegment.start_time) * zoom.pxPerSec) }}
+                    className="pointer-events-none absolute z-20 border-x border-accent/30 bg-accent/[0.05]"
+                    style={{ top: RULER_HEIGHT, bottom: 0, left: region.start * zoom.pxPerSec, width: Math.max(1, (region.end - region.start) * zoom.pxPerSec) }}
                   />
                 )}
-                {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">{t('timeline.drawingWaveform')}</div>}
-              </div>
 
-              <TimelineSubtitleTrack
-                segments={segments}
-                pxPerSec={zoom.pxPerSec}
-                activeId={activeId}
-                height={SUBTITLE_HEIGHT}
-                lastDragAtRef={drag.lastDragAtRef}
-                onSeekPointerDown={drag.beginSeekDrag}
-                onBlockPointerDown={drag.beginBlockDrag}
-                onPlaySegment={playback.playSpan}
-              />
-
-              {/* 练习区间带（覆盖轨道，不拦截操作） */}
-              {region && (
-                <div
-                  className="pointer-events-none absolute z-20 border-x border-accent/30 bg-accent/[0.05]"
-                  style={{ top: RULER_HEIGHT, bottom: 0, left: region.start * zoom.pxPerSec, width: Math.max(1, (region.end - region.start) * zoom.pxPerSec) }}
-                />
-              )}
-
-              {/* 播放头 */}
-              <div className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-accent" style={{ left: playback.currentTime * zoom.pxPerSec }}>
-                <div className="absolute -left-[5px] top-0 h-2.5 w-[11px] rounded-b-sm bg-accent" />
+                {/* 播放头 */}
+                <div className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-accent" style={{ left: playback.currentTime * zoom.pxPerSec }}>
+                  <div className="absolute -left-[5px] top-0 h-2.5 w-[11px] rounded-b-sm bg-accent" />
+                </div>
               </div>
             </div>
+            <canvas
+              ref={waveform.canvasRef}
+              className="pointer-events-none absolute left-0 right-0 z-0 w-full"
+              style={{ top: RULER_HEIGHT, height: audioHeight }}
+            />
+            {/* WaveSurfer 只用于解码/播放，1px 容器不参与视觉呈现 */}
+            <div ref={waveRef} className="pointer-events-none absolute h-px w-px overflow-hidden opacity-0" aria-hidden />
           </div>
         </div>
       </section>

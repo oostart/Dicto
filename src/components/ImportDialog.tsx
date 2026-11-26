@@ -3,7 +3,7 @@ import { AlertCircle, Check, FileAudio, KeyRound, Loader2, ShieldCheck, Sparkles
 import Modal from './Modal'
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
-import type { ImportProgress, Project } from '../types'
+import type { ImportProgress } from '../types'
 
 interface Props {
   source: { path: string; title: string }
@@ -17,6 +17,7 @@ export default function ImportDialog({ source, onClose, onOpenSettings, onComple
   const t = useT()
   const [title, setTitle] = useState(source.title)
   const [processing, setProcessing] = useState(false)
+  const [canceling, setCanceling] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<ImportProgress>({ stage: 'extract', progress: 0, message: '' })
   const isQwen = settings.provider === 'qwen'
@@ -26,6 +27,18 @@ export default function ImportDialog({ source, onClose, onOpenSettings, onComple
 
   useEffect(() => window.api.onImportProgress(setProgress), [])
 
+  const cancel = async () => {
+    if (canceling) return
+    setCanceling(true)
+    try {
+      await window.api.cancelImport()
+    } catch {
+      // 取消失败也直接关闭，避免弹窗卡在处理态
+    } finally {
+      onClose()
+    }
+  }
+
   const start = async () => {
     if (!hasActiveKey) {
       setError(t('import.missingKey', { provider: providerName }))
@@ -34,10 +47,14 @@ export default function ImportDialog({ source, onClose, onOpenSettings, onComple
     setProcessing(true)
     setError('')
     try {
-      const project: Project = await window.api.importProject(source.path, title)
+      const project = await window.api.importProject(source.path, title)
+      if (!project) {
+        // 用户已取消：保持当前状态，由 cancel() 统一关闭弹窗
+        return
+      }
       await onComplete(project.id)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(cleanIpcError(reason instanceof Error ? reason.message : String(reason)))
       setProcessing(false)
     }
   }
@@ -45,7 +62,7 @@ export default function ImportDialog({ source, onClose, onOpenSettings, onComple
   const stageIndex = progress.stage === 'extract' ? 0 : progress.stage === 'transcribe' ? 1 : 2
 
   return (
-    <Modal title={processing ? t('import.preparingTitle') : t('import.title')} description={processing ? (isLocal ? t('import.descLocal') : t('import.descCloud')) : t('import.descIdle')} onClose={onClose} closeDisabled={processing} width="max-w-xl">
+    <Modal title={processing ? t('import.preparingTitle') : t('import.title')} description={processing ? (isLocal ? t('import.descLocal') : t('import.descCloud')) : t('import.descIdle')} onClose={processing ? () => void cancel() : onClose} closeDisabled={canceling} width="max-w-xl">
       <div className="px-6 py-6">
         {!processing ? (
           <>
@@ -78,7 +95,12 @@ export default function ImportDialog({ source, onClose, onOpenSettings, onComple
         {error && <div className="mt-5 flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-600"><AlertCircle size={16} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
       </div>
       {!processing && <footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4"><button className="btn-secondary" onClick={onClose}>{t('common.cancel')}</button><button className="btn-accent" disabled={!title.trim()} onClick={() => void start()}><Sparkles size={16} />{t('import.start')}</button></footer>}
-      {processing && error && <footer className="flex justify-end border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4"><button className="btn-secondary" onClick={onClose}>{t('import.backToLibrary')}</button></footer>}
+      {processing && <footer className="flex justify-end border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4"><button className="btn-secondary" onClick={() => void cancel()} disabled={canceling}>{canceling ? t('import.canceling') : t('common.cancel')}</button></footer>}
     </Modal>
   )
+}
+
+// Electron 会把 IPC 异常包装成 "Error invoking remote method 'x': Error: ..."，展示时去掉前缀
+function cleanIpcError(message: string) {
+  return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
 }

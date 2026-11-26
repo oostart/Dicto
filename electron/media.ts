@@ -11,11 +11,21 @@ export interface AudioChunk {
   offset: number
 }
 
-export function extractAudio(sourcePath: string, outputPath: string, onProgress?: (percent: number) => void): Promise<number> {
+export function extractAudio(
+  sourcePath: string,
+  outputPath: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
+): Promise<number> {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(cancelledError())
+      return
+    }
     let duration = 0
-    ffmpeg(sourcePath)
+    let aborted = false
+    const command = ffmpeg(sourcePath)
       .noVideo()
       .audioChannels(1)
       .audioFrequency(16000)
@@ -29,9 +39,28 @@ export function extractAudio(sourcePath: string, outputPath: string, onProgress?
           onProgress?.(Math.min(99, (parseDuration(progress.timemark) / duration) * 100))
         }
       })
-      .on('end', () => resolve(duration))
-      .on('error', (error) => reject(new Error(tm('error.audioExtract', { detail: error.message }))))
-      .save(outputPath)
+      .on('end', () => {
+        cleanup()
+        resolve(duration)
+      })
+      .on('error', (error) => {
+        cleanup()
+        if (aborted) reject(cancelledError())
+        else reject(new Error(tm('error.audioExtract', { detail: error.message })))
+      })
+
+    const onAbort = () => {
+      aborted = true
+      try {
+        command.kill('SIGKILL')
+      } catch {
+        // 进程尚未启动时 kill 会抛错，直接按取消收尾
+      }
+      reject(cancelledError())
+    }
+    const cleanup = () => signal?.removeEventListener('abort', onAbort)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    command.save(outputPath)
   })
 }
 
@@ -54,6 +83,12 @@ export function splitAudio(audioPath: string, segmentSeconds = 600): Promise<Aud
 
 export function cleanupChunks(audioPath: string) {
   fs.rmSync(path.join(path.dirname(audioPath), 'chunks'), { recursive: true, force: true })
+}
+
+function cancelledError() {
+  const error = new Error('IMPORT_CANCELLED')
+  error.name = 'AbortError'
+  return error
 }
 
 function parseDuration(value: string): number {

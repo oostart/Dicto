@@ -5,6 +5,7 @@ const api = {
   selectMedia: () => ipcRenderer.invoke('dialog:select-media'),
   relocateMedia: () => ipcRenderer.invoke('dialog:relocate-media'),
   importProject: (sourcePath: string, title: string) => ipcRenderer.invoke('project:import', sourcePath, title),
+  cancelImport: () => ipcRenderer.invoke('import:cancel'),
   onImportProgress: (callback: (progress: ImportProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ImportProgress) => callback(progress)
     ipcRenderer.on('import:progress', listener)

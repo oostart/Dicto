@@ -83,6 +83,7 @@ export const en = {
   'import.stageSave': 'Save to library',
   'import.start': 'Start',
   'import.backToLibrary': 'Back to library',
+  'import.canceling': 'Canceling…',
 
   // 设置
   'settings.title': 'Preferences',
@@ -285,6 +286,7 @@ export const en = {
   'error.splitInvalid': 'Cannot split at this position',
   'error.mergeLast': 'This is already the last segment',
   'error.localWhisperFailed': 'Local Whisper request failed ({status})',
+  'error.localWhisperRequest': 'The local Whisper service was interrupted ({detail}). Try again, or switch to the base.en model if this repeats',
   'error.localModelTimeout': 'Local model loading timed out. Check the model download or try a smaller model',
   'error.pythonStart': 'Cannot start Python: {detail}. Install Python 3.10+ and faster-whisper',
   'error.fasterWhisperMissing': 'faster-whisper is not installed for this Python. Run: python -m pip install faster-whisper',

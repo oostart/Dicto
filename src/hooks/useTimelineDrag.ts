@@ -22,7 +22,7 @@ type DragState =
   | (DragBase & { kind: 'scrub'; anchor: number })
 
 export interface TimelineCallbacks {
-  onActivate: (id: number) => void
+  onActivate: (id: number, options?: { focus?: boolean }) => void
   onRegionChange: (region: Region, persist: boolean) => void
   onTimesChange: (id: number, start: number, end: number, persist: boolean) => void
 }
@@ -37,6 +37,8 @@ interface Options {
   snapEnabledRef: { current: boolean }
   callbacksRef: { current: TimelineCallbacks }
   seekTo: (time: number) => void
+  /** 开始拖动字幕块时触发（用于暂停播放） */
+  onBlockDragStart?: () => void
 }
 
 const round2 = (value: number) => Math.round(value * 100) / 100
@@ -52,6 +54,7 @@ export function useTimelineDrag({
   snapEnabledRef,
   callbacksRef,
   seekTo,
+  onBlockDragStart,
 }: Options) {
   const [dragging, setDragging] = useState(false)
   const dragRef = useRef<DragState | null>(null)
@@ -232,7 +235,9 @@ export function useTimelineDrag({
     event.preventDefault()
     event.stopPropagation()
     event.currentTarget.setPointerCapture?.(event.pointerId)
-    callbacksRef.current.onActivate(segment.id)
+    // 拖动块只选中，不定位播放头也不滚动视口；同时暂停播放，避免边播边改
+    callbacksRef.current.onActivate(segment.id, { focus: false })
+    onBlockDragStart?.()
     dragRef.current = {
       kind,
       originX: event.clientX,

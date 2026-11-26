@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type WaveSurfer from 'wavesurfer.js'
 import { clamp } from '../utils/format'
 
 export const DEFAULT_ZOOM = 40
@@ -15,11 +14,10 @@ interface Options {
   durationRef: { current: number }
   currentTimeRef: { current: number }
   ready: boolean
-  wavesurferRef: RefObject<WaveSurfer | null>
 }
 
 // 校对页时间轴的缩放：首帧自适应、Ctrl+滚轮锚点缩放、按钮以播放头为中心缩放
-export function useTimelineZoom({ scrollRef, projectDuration, totalDuration, durationRef, currentTimeRef, ready, wavesurferRef }: Options) {
+export function useTimelineZoom({ scrollRef, projectDuration, totalDuration, durationRef, currentTimeRef, ready }: Options) {
   const [pxPerSec, setPxPerSec] = useState(DEFAULT_ZOOM)
   const pxPerSecRef = useRef(pxPerSec)
   // 初始自适应缩放是否已应用，避免 ready 时重复触发一次重排
@@ -71,7 +69,7 @@ export function useTimelineZoom({ scrollRef, projectDuration, totalDuration, dur
     }
   }, [ready, totalDuration])
 
-  // 缩放锚点与波形重绘：都在 DOM 宽度更新后、浏览器绘制前同步完成，避免闪一帧旧画面
+  // 缩放锚点：在 DOM 宽度更新后、浏览器绘制前同步完成，避免闪一帧旧画面
   useLayoutEffect(() => {
     const viewport = scrollRef.current
     if (viewport) {
@@ -83,11 +81,6 @@ export function useTimelineZoom({ scrollRef, projectDuration, totalDuration, dur
       }
     }
     zoomTargetRef.current = pxPerSec
-
-    const wavesurfer = wavesurferRef.current
-    if (ready && wavesurfer && wavesurfer.getDecodedData()) {
-      wavesurfer.zoom(0)
-    }
   }, [pxPerSec, ready])
 
   const fitToViewport = () => {

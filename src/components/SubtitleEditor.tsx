@@ -140,6 +140,9 @@ export default function SubtitleEditor() {
     }
     if (!Number.isFinite(nextStart) || !Number.isFinite(nextEnd) || nextEnd - nextStart < MIN_SPAN - 0.0001) return
 
+    // 调整字幕块时间时自动暂停播放
+    timelineRef.current?.pause()
+
     setLocalSegments((list) => list.map((segment) => (
       segment.id === id ? { ...segment, start_time: nextStart, end_time: nextEnd } : segment
     )))
@@ -160,7 +163,7 @@ export default function SubtitleEditor() {
       })
   }
 
-  const selectSegment = (id: number) => {
+  const selectSegment = (id: number, options?: { focus?: boolean }) => {
     const segment = localSegments.find((item) => item.id === id)
     if (!segment) return
     // 时间轴拖动会 preventDefault 阻止焦点转移，先手动失焦把检查器里的文本落库
@@ -168,7 +171,8 @@ export default function SubtitleEditor() {
     if (focused instanceof HTMLElement && focused.closest('textarea, input')) focused.blur()
     setActiveId(id)
     setRegion({ start: segment.start_time, end: segment.end_time })
-    timelineRef.current?.focusTime(segment.start_time)
+    // 拖动字幕块时只选中，不移动播放头、不滚动视口
+    if (options?.focus !== false) timelineRef.current?.focusTime(segment.start_time)
   }
 
   const saveText = async (text: string) => {

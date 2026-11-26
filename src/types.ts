@@ -142,7 +142,8 @@ export interface RelocateResult {
 export interface DesktopApi {
   selectMedia: () => Promise<{ path: string; title: string } | null>
   relocateMedia: () => Promise<{ path: string; title: string } | null>
-  importProject: (sourcePath: string, title: string) => Promise<Project>
+  importProject: (sourcePath: string, title: string) => Promise<Project | null>
+  cancelImport: () => Promise<void>
   onImportProgress: (callback: (progress: ImportProgress) => void) => () => void
   listProjects: () => Promise<Project[]>
   getProject: (id: string) => Promise<Project | null>

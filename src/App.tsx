@@ -178,7 +178,10 @@ export default function App() {
         <ImportDialog
           source={importSource}
           onClose={() => setImportSource(null)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setImportSource(null)
+            setSettingsOpen(true)
+          }}
           onComplete={async (id) => {
             setImportSource(null)
             await openProject(id)
