@@ -101,7 +101,11 @@ export function useTimelineWaveform({ ready, getAudioBuffer, projectId, scrollRe
   }, [currentTime])
 
   useEffect(() => () => {
-    if (frameRef.current != null) cancelAnimationFrame(frameRef.current)
+    if (frameRef.current != null) {
+      cancelAnimationFrame(frameRef.current)
+      // 必须复位，否则 StrictMode 的「挂载→清理→再挂载」会让后续所有 scheduleDraw 被永久跳过
+      frameRef.current = null
+    }
   }, [])
 
   return { canvasRef }
