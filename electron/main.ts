@@ -41,7 +41,8 @@ import {
   writeCustomDataDir,
 } from './storage'
 import { transcribeAudio } from './whisper'
-import { stopLocalWhisper } from './localWhisper'
+import { prepareLocalRuntime, stopLocalWhisper } from './localWhisper'
+import { localRuntimeStatus } from './pythonRuntime'
 import { setMainLocale, tm } from './i18n'
 import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
 
@@ -229,6 +230,7 @@ function registerIpcHandlers() {
   ipcMain.handle('practice:complete-segment', (_event, projectId: string, segmentId: number, nextSegmentId: number | null) => completePracticeSegment(projectId, segmentId, nextSegmentId))
   ipcMain.handle('practice:reset-progress', (_event, projectId: string, firstSegmentId: number) => resetPracticeProgress(projectId, firstSegmentId))
   ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('local-runtime:status', () => localRuntimeStatus(dataDir))
   ipcMain.handle('settings:save', (_event, settings: AppSettings) => {
     const safeSettings: AppSettings = {
       provider: ['groq', 'qwen', 'local'].includes(settings.provider) ? settings.provider : 'local',
@@ -330,8 +332,18 @@ function registerIpcHandlers() {
           sendProgress({ stage: 'extract', progress: percent * 0.35, message: tm('progress.extractingAudio') })
         }, controller.signal)
         sendProgress({ stage: 'transcribe', progress: 35, message: recognitionMessage })
+        const isLocal = settings.provider === 'local'
+        if (isLocal) {
+          // 首次使用本地识别：先把 Python 运行时与依赖准备好，装完再继续识别
+          await prepareLocalRuntime(dataDir, (percent) => {
+            sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.15, message: tm('progress.preparingRuntime') })
+          }, controller.signal)
+          sendProgress({ stage: 'transcribe', progress: 50, message: recognitionMessage })
+        }
+        const progressBase = isLocal ? 50 : 35
+        const progressSpan = isLocal ? 0.45 : 0.6
         const segments = await transcribeAudio(audioPath, settings, dataDir, (percent) => {
-          sendProgress({ stage: 'transcribe', progress: 35 + percent * 0.6, message: recognitionMessage })
+          sendProgress({ stage: 'transcribe', progress: progressBase + percent * progressSpan, message: recognitionMessage })
         }, controller.signal)
         sendProgress({ stage: 'save', progress: 97, message: tm('progress.savingDatabase') })
         duration = Math.max(duration, ...segments.map((segment) => segment.end))

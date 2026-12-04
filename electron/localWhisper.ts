@@ -7,6 +7,7 @@ import nodeNet from 'node:net'
 import path from 'node:path'
 import type { AppSettings } from '../src/types'
 import { tm } from './i18n'
+import { ensurePythonRuntime, localRuntimeStatus } from './pythonRuntime'
 import type { WhisperSegment } from './whisper'
 
 let child: ChildProcessWithoutNullStreams | null = null
@@ -160,9 +161,7 @@ function waitForReady(promise: Promise<void>, signal?: AbortSignal): Promise<voi
 }
 
 async function startServer(model: AppSettings['localModel'], dataDir: string): Promise<void> {
-  const rootDir = app.isPackaged && !process.env.ELECTRON_RENDERER_URL
-    ? path.dirname(app.getPath('exe'))
-    : (process.env.LISTENWRITE_PROJECT_ROOT || process.cwd())
+  const rootDir = projectRoot()
   const scriptPath = app.isPackaged && !process.env.ELECTRON_RENDERER_URL
     ? path.join(process.resourcesPath, 'python', 'asr_server.py')
     : path.join(rootDir, 'python', 'asr_server.py')
@@ -171,7 +170,7 @@ async function startServer(model: AppSettings['localModel'], dataDir: string): P
   const port = await getFreePort()
   accessToken = randomUUID()
   stderrTail = ''
-  const pythonPath = findPython(rootDir)
+  const pythonPath = await resolvePython(dataDir)
   const serverProcess = spawn(pythonPath, [
     '-u', scriptPath,
     '--model', model,
@@ -242,13 +241,39 @@ function hasDownloadedModel(modelDir: string, model: AppSettings['localModel']) 
   return fs.readdirSync(snapshotsDir).some((snapshot) => fs.existsSync(path.join(snapshotsDir, snapshot, 'model.bin')))
 }
 
-function findPython(rootDir: string) {
-  if (process.env.LISTENWRITE_PYTHON) return process.env.LISTENWRITE_PYTHON
-  const localPython = process.platform === 'win32'
+function projectRoot() {
+  return app.isPackaged && !process.env.ELECTRON_RENDERER_URL
+    ? path.dirname(app.getPath('exe'))
+    : (process.env.LISTENWRITE_PROJECT_ROOT || process.cwd())
+}
+
+function devVenvPython() {
+  const rootDir = projectRoot()
+  return process.platform === 'win32'
     ? path.join(rootDir, '.venv', 'Scripts', 'python.exe')
     : path.join(rootDir, '.venv', 'bin', 'python')
-  if (fs.existsSync(localPython)) return localPython
-  return process.platform === 'win32' ? 'python' : 'python3'
+}
+
+// 首次使用本地识别时一次性准备好 Python 运行时与依赖；开发者已有的环境直接跳过
+export async function prepareLocalRuntime(
+  dataDir: string,
+  onProgress: (percent: number) => void,
+  signal?: AbortSignal,
+) {
+  if (process.env.LISTENWRITE_PYTHON) return
+  if (!app.isPackaged && fs.existsSync(devVenvPython())) return
+  if (localRuntimeStatus(dataDir).ready) return
+  await ensurePythonRuntime(dataDir, onProgress, signal)
+}
+
+async function resolvePython(dataDir: string) {
+  if (process.env.LISTENWRITE_PYTHON) return process.env.LISTENWRITE_PYTHON
+  const runtime = localRuntimeStatus(dataDir)
+  if (runtime.ready && runtime.pythonPath) return runtime.pythonPath
+  const venv = devVenvPython()
+  if (!app.isPackaged && fs.existsSync(venv)) return venv
+  // 正常流程里 prepareLocalRuntime 已装好，这里只兜底被跳过的调用
+  return ensurePythonRuntime(dataDir, () => {})
 }
 
 function getFreePort(): Promise<number> {
