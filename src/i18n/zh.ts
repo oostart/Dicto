@@ -98,7 +98,7 @@ export const zh: Record<keyof typeof en, string> = {
   'settings.engineHint': '三种方式都会自动生成逐句字幕，换一种试试不会丢掉已填的密钥。',
   'settings.groqTag': '云端 · 速度快',
   'settings.qwenTag': '云端 · 中文更准',
-  'settings.localTag': '离线 · 更私密',
+  'settings.localTag': '本地 · 免费',
   'settings.apiKey': '{provider} 密钥',
   'settings.qwenHint': '在阿里云百炼控制台创建一个密钥，粘贴到这里即可。识别时只有音频会上传。',
   'settings.groqHint': '在 Groq 官网注册就能免费拿到密钥，粘贴到这里即可。这个密钥只会用于 Groq 的识别服务。',

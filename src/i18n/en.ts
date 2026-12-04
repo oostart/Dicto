@@ -96,7 +96,7 @@ export const en = {
   'settings.engineHint': 'All three produce sentence-by-sentence subtitles. Switching keeps the key you already entered.',
   'settings.groqTag': 'Cloud · fast',
   'settings.qwenTag': 'Cloud · great with Chinese',
-  'settings.localTag': 'Offline · private',
+  'settings.localTag': 'Local · free',
   'settings.apiKey': '{provider} key',
   'settings.qwenHint': 'Create a key in the Alibaba Cloud Bailian console and paste it here. Only the audio is uploaded.',
   'settings.groqHint': "Sign up at Groq to get a free key and paste it here. The key is only used for Groq's recognition service.",
