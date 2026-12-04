@@ -125,12 +125,17 @@ export default function LibraryView({ onImport, onDropped }: Props) {
             <div className="panel py-14 text-center text-sm text-muted">{t('library.noResults', { query })}</div>
           ) : (
             <div className="space-y-3">
-              {filtered.map((project, index) => (
+              {filtered.map((project, index) => {
+                const segmentCount = project.segment_count ?? 0
+                const completedCount = Math.max(0, Math.min(project.practice_completed_count ?? 0, segmentCount))
+                const completionPercent = segmentCount ? Math.round((completedCount / segmentCount) * 100) : 0
+                const completedRounds = project.practice_rounds ?? 0
+                return (
                 <article key={project.id} onClick={() => void openProject(project.id)} className="panel group relative flex cursor-pointer items-center gap-5 p-4 transition hover:-translate-y-0.5 hover:border-[#d8dcea] hover:shadow-soft">
                   <div className={`flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center rounded-xl ${accents[index % accents.length]}`}><AudioLines size={24} /><span className="mt-1.5 text-[9px] font-bold tracking-wider">{formatTime(project.duration)}</span></div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2"><h3 className="truncate text-[15px] font-bold text-ink">{project.title}</h3>{project.source_path && project.source_exists === false && <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">{t('common.sourceMissing')}</span>}</div>
-                    <div className="mt-2 flex items-center gap-4 text-[11px] text-muted"><span>{t('common.segmentCount', { count: project.segment_count ?? 0 })}</span><span>{formatRelativeDate(project.last_practiced_at)}</span><span className="flex items-center gap-1"><HardDrive size={11} />{t('common.storedLocally')}</span></div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted"><span>{t('common.segmentCount', { count: segmentCount })}</span><span>{formatRelativeDate(project.last_practiced_at)}</span>{completedCount > 0 && <span>{t('library.practiceProgress', { percent: completionPercent })}</span>}{completedRounds > 0 && <span>{t('library.practiceRounds', { count: completedRounds })}</span>}<span className="flex items-center gap-1"><HardDrive size={11} />{t('common.storedLocally')}</span></div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#e3e6ec] bg-white px-3 text-xs font-medium text-ink transition hover:border-[#cdd2dc] hover:bg-[#fafbfc]" title={t('library.exportTitle')} onClick={(event) => { event.stopPropagation(); setExportTarget(project) }} onDoubleClick={(event) => event.stopPropagation()}><Share2 size={14} />{t('library.export')}</button>
@@ -138,7 +143,8 @@ export default function LibraryView({ onImport, onDropped }: Props) {
                     <ChevronRight size={18} className="ml-1 text-[#b3b9c5] transition group-hover:translate-x-1 group-hover:text-accent" />
                   </div>
                 </article>
-              ))}
+                )
+              })}
             </div>
           )}
           <p className="mt-5 text-center text-[11px] text-muted">{t('library.footerHint')}</p>

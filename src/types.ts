@@ -10,6 +10,8 @@ export interface Project {
   updated_at: string
   segment_count?: number
   last_practiced_at?: string | null
+  practice_completed_count?: number
+  practice_rounds?: number
   audio_url?: string
   source_url?: string
   source_exists?: boolean
@@ -45,6 +47,13 @@ export interface PracticeResult {
   endTime: number
   accuracy: number
   wpm: number
+}
+
+export interface PracticeProgress {
+  currentSegmentId: number | null
+  completedSegmentIds: number[]
+  completedRounds: number
+  roundCompleted: boolean
 }
 
 export interface PackSegment {
@@ -156,6 +165,10 @@ export interface DesktopApi {
   mergeSegment: (id: number) => Promise<void>
   updateSegmentTimes: (id: number, start: number, end: number) => Promise<void>
   recordPractice: (projectId: string, result: PracticeResult) => Promise<void>
+  getPracticeProgress: (projectId: string) => Promise<PracticeProgress>
+  savePracticePosition: (projectId: string, segmentId: number) => Promise<void>
+  completePracticeSegment: (projectId: string, segmentId: number, nextSegmentId: number | null) => Promise<PracticeProgress>
+  resetPracticeProgress: (projectId: string, firstSegmentId: number) => Promise<void>
   getSettings: () => Promise<AppSettings>
   saveSettings: (settings: AppSettings) => Promise<void>
   exportPack: (projectId: string) => Promise<PackExportResult>

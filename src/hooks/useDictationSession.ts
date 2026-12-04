@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
-import type { AppSettings, Project, Region, Segment } from '../types'
+import type { AppSettings, PracticeProgress, Project, Region, Segment } from '../types'
 import { useT } from '../i18n/useT'
 import type { WaveformPlayerHandle } from '../components/WaveformPlayer'
 import { normalizeChars, tokenize } from '../utils/textMatcher'
@@ -59,7 +59,7 @@ function playNote(frequency: number, duration: number, type: OscillatorType, vol
 }
 
 const typingSound = {
-  key: () => playNote(1800, 0.045, 'triangle', 0.035),
+  key: () => playNote(1800, 0.045, 'triangle', 0.070),
   error: () => {
     playNote(220, 0.09, 'sawtooth', 0.05)
     playNote(165, 0.12, 'sawtooth', 0.045, 0.09)
@@ -78,8 +78,9 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const completionInFlightRef = useRef(new Set<number>())
+  const activeSegmentIdRef = useRef<number | null>(null)
 
-  const [initialRegion] = useState(() => (region && region.end > region.start ? { ...region } : null))
   const [initialIndex] = useState(() => {
     if (!region) return 0
     const index = segmentIndexAt(ordered, region.start)
@@ -87,6 +88,10 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
   })
   const [activeIndex, setActiveIndex] = useState(initialIndex)
   const [progress, setProgress] = useState<Record<number, SegmentProgress>>({})
+  const [completedSegmentIds, setCompletedSegmentIds] = useState<number[]>([])
+  const [completedRounds, setCompletedRounds] = useState(0)
+  const [roundCompleted, setRoundCompleted] = useState(false)
+  const [ready, setReady] = useState(false)
   const [hintLevel, setHintLevel] = useState(0)
   const [focused, setFocused] = useState(false)
   const [flash, setFlash] = useState(false)
@@ -98,6 +103,10 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
   const [error, setError] = useState('')
 
   const activeSegment = ordered[activeIndex]
+  activeSegmentIdRef.current = activeSegment?.id ?? null
+  const completedIdSet = useMemo(() => new Set(completedSegmentIds), [completedSegmentIds])
+  const completedCount = ordered.reduce((count, segment) => count + (completedIdSet.has(segment.id) ? 1 : 0), 0)
+  const completionPercent = ordered.length ? Math.round((completedCount / ordered.length) * 100) : 0
   const targetText = useMemo(() => (activeSegment ? activeSegment.text.trim().replace(/\s+/g, ' ') : ''), [activeSegment])
   const targetTokens = useMemo(() => tokenize(targetText), [targetText])
   const totalChars = targetText.length
@@ -111,9 +120,10 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
 
   // 已完成默写的句子：字幕解除模糊
   const revealedIds = useMemo(() => new Set(ordered.filter((segment) => {
+    if (completedIdSet.has(segment.id)) return true
     const length = segment.text.trim().replace(/\s+/g, ' ').length
     return length > 0 && (progress[segment.id]?.typed ?? 0) >= length
-  }).map((segment) => segment.id)), [ordered, progress])
+  }).map((segment) => segment.id)), [ordered, progress, completedIdSet])
 
   const clearAdvanceTimer = useCallback(() => {
     if (advanceTimerRef.current) {
@@ -121,6 +131,36 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
       advanceTimerRef.current = null
     }
   }, [])
+
+  const persistPosition = useCallback(async (segment: Segment) => {
+    if (!project) return
+    try {
+      await window.api.savePracticePosition(project.id, segment.id)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
+    }
+  }, [project?.id, t])
+
+  const savePosition = useCallback(async () => {
+    if (ready && activeSegment) await persistPosition(activeSegment)
+  }, [ready, activeSegment, persistPosition])
+
+  const completeSegment = useCallback(async (segmentId: number, nextSegmentId: number | null): Promise<PracticeProgress | null> => {
+    if (!project || completionInFlightRef.current.has(segmentId)) return null
+    completionInFlightRef.current.add(segmentId)
+    try {
+      const saved = await window.api.completePracticeSegment(project.id, segmentId, nextSegmentId)
+      setCompletedSegmentIds(saved.completedSegmentIds)
+      setCompletedRounds(saved.completedRounds)
+      setRoundCompleted(saved.roundCompleted)
+      return saved
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
+      return null
+    } finally {
+      completionInFlightRef.current.delete(segmentId)
+    }
+  }, [project?.id, t])
 
   const persist = useCallback(async (correctChars: number, early = false) => {
     if (!project || !activeSegment || savedRef.current) return
@@ -155,8 +195,9 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
   }, [persist])
 
   const finishEarly = useCallback(() => {
+    void savePosition()
     finishSession(typedCount, true)
-  }, [finishSession, typedCount])
+  }, [finishSession, typedCount, savePosition])
 
   const showHint = useCallback(() => {
     if (completed || !activeSegment) return
@@ -167,12 +208,13 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
 
   const goToSegment = useCallback((index: number, play = true) => {
     const segment = ordered[index]
-    if (!segment) return
+    if (!segment || !ready) return
     clearAdvanceTimer()
     setActiveIndex(index)
     setHintLevel(0)
     setError('')
     setRegion({ start: segment.start_time, end: segment.end_time })
+    void persistPosition(segment)
     if (play) playerRef.current?.playRange(segment.start_time, segment.end_time)
     setTimeout(() => {
       const element = inputRef.current
@@ -180,7 +222,7 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
       element.focus()
       element.setSelectionRange(element.value.length, element.value.length)
     }, 40)
-  }, [ordered, setRegion, clearAdvanceTimer, playerRef, inputRef])
+  }, [ordered, ready, setRegion, persistPosition, clearAdvanceTimer, playerRef, inputRef])
 
   const browseTo = useCallback((index: number) => {
     if (completed) {
@@ -196,27 +238,32 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
     if (index >= 0) browseTo(index)
   }, [ordered, browseTo])
 
-  const reset = () => {
+  const reset = async () => {
+    const segment = ordered[0]
+    if (!project || !segment) return
     clearAdvanceTimer()
-    setProgress({})
-    setCompleted(false)
-    setFinishedEarly(false)
-    setElapsed(0)
-    setError('')
-    setHintLevel(0)
-    setActiveIndex(initialIndex)
-    savedRef.current = false
-    startedAtRef.current = Date.now()
-    const segment = ordered[initialIndex]
-    if (segment) {
-      // 再练一次沿用进入练习时的区间（包括手动微调过的子区间）
-      setRegion(initialRegion ?? { start: segment.start_time, end: segment.end_time })
+    try {
+      await window.api.resetPracticeProgress(project.id, segment.id)
+      setProgress({})
+      setCompletedSegmentIds([])
+      setRoundCompleted(false)
+      setCompleted(false)
+      setFinishedEarly(false)
+      setElapsed(0)
+      setError('')
+      setHintLevel(0)
+      setActiveIndex(0)
+      savedRef.current = false
+      startedAtRef.current = Date.now()
+      setRegion({ start: segment.start_time, end: segment.end_time })
+      setTimeout(() => inputRef.current?.focus(), 50)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
     }
-    setTimeout(() => inputRef.current?.focus(), 50)
   }
 
   const handleInputChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    if (!activeSegment) return
+    if (!activeSegment || !ready) return
     const element = event.currentTarget
     clearAdvanceTimer()
     if (totalChars > 0 && typedCount >= totalChars) {
@@ -249,30 +296,71 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
       else if (matched !== typedCount) typingSound.key()
     }
     if (matched >= totalChars && totalChars > 0) {
-      advanceTimerRef.current = setTimeout(() => {
-        advanceTimerRef.current = null
-        if (activeIndex < ordered.length - 1) goToSegment(activeIndex + 1)
-        else finishSession(totalChars)
-      }, 260)
+      const segmentId = activeSegment.id
+      const segmentIndex = activeIndex
+      const nextSegmentId = ordered[segmentIndex + 1]?.id ?? null
+      void completeSegment(segmentId, nextSegmentId).then((saved) => {
+        if (!saved || activeSegmentIdRef.current !== segmentId) return
+        if (saved.roundCompleted) {
+          finishSession(totalChars)
+          return
+        }
+        advanceTimerRef.current = setTimeout(() => {
+          advanceTimerRef.current = null
+          if (segmentIndex < ordered.length - 1) goToSegment(segmentIndex + 1)
+          else finishSession(totalChars, true)
+        }, 260)
+      })
     }
   }
 
-  // 进入练习时不再改写用户设置好的区间；只有完全没有区间时才退回当前句范围
+  // 先恢复句子级进度，再开放输入；句内未完成的字符按约定不保留
   useEffect(() => {
-    if (!region) {
-      const segment = ordered[activeIndex]
-      if (segment) setRegion({ start: segment.start_time, end: segment.end_time })
+    let cancelled = false
+    let focusTimer: ReturnType<typeof setTimeout> | null = null
+    const load = async () => {
+      if (!project) {
+        if (!cancelled) setReady(true)
+        return
+      }
+      try {
+        const saved = await window.api.getPracticeProgress(project.id)
+        if (cancelled) return
+        const validIds = new Set(ordered.map((segment) => segment.id))
+        setCompletedSegmentIds(saved.completedSegmentIds.filter((id) => validIds.has(id)))
+        setCompletedRounds(saved.completedRounds)
+        setRoundCompleted(saved.roundCompleted)
+        setCompleted(saved.roundCompleted)
+        setFinishedEarly(false)
+        const savedIndex = ordered.findIndex((segment) => segment.id === saved.currentSegmentId)
+        const nextIndex = savedIndex >= 0 ? savedIndex : initialIndex
+        setActiveIndex(nextIndex)
+        const segment = ordered[nextIndex]
+        if (segment && (savedIndex >= 0 || !region)) {
+          setRegion({ start: segment.start_time, end: segment.end_time })
+        }
+      } catch (reason) {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
+      } finally {
+        if (!cancelled) {
+          setReady(true)
+          focusTimer = setTimeout(() => inputRef.current?.focus(), 120)
+        }
+      }
     }
-    const timer = setTimeout(() => inputRef.current?.focus(), 120)
-    return () => clearTimeout(timer)
+    void load()
+    return () => {
+      cancelled = true
+      if (focusTimer) clearTimeout(focusTimer)
+    }
   }, [])
 
   // 区间变化时（例如上一段/下一段）练习文本跟随落点所在段落
   useEffect(() => {
-    if (!region || !ordered.length) return
+    if (!ready || !region || !ordered.length) return
     const index = segmentIndexAt(ordered, region.start)
     if (index >= 0 && index !== activeIndex) setActiveIndex(index)
-  }, [region?.start, region?.end])
+  }, [ready, region?.start, region?.end])
 
   useEffect(() => {
     if (completed) return
@@ -304,6 +392,10 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
     typedValue,
     wpm,
     elapsed,
+    completionPercent,
+    completedRounds,
+    roundCompleted,
+    ready,
     completed,
     finishedEarly,
     saving,
@@ -316,6 +408,7 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
     revealedIds,
     setFocused,
     handleInputChange,
+    savePosition,
     reset,
     browseTo,
     selectSegmentById,

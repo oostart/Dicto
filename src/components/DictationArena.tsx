@@ -18,10 +18,11 @@ export default function DictationArena() {
   const ordered = useMemo(() => [...segments].sort((a, b) => a.seq_index - b.seq_index), [segments])
   const session = useDictationSession({ project, ordered, region, setRegion, settings, playerRef, inputRef })
 
-  const exitPractice = useCallback(() => {
+  const exitPractice = useCallback(async () => {
+    await session.savePosition()
     window.api.setFullScreen(false)
     setView('editor')
-  }, [setView])
+  }, [session.savePosition, setView])
 
   // 进入练习页即系统全屏；离开时恢复窗口
   useEffect(() => {
@@ -35,7 +36,7 @@ export default function DictationArena() {
       const isSpace = event.code === 'Space' || event.key === ' '
       if (event.key === 'Escape') {
         event.preventDefault()
-        exitPractice()
+        void exitPractice()
         return
       }
       if (event.ctrlKey && isSpace) {
@@ -76,6 +77,7 @@ export default function DictationArena() {
         typedCount={session.typedCount}
         totalChars={session.totalChars}
         elapsed={session.elapsed}
+        completionPercent={session.completionPercent}
         canPrev={session.activeIndex > 0}
         canNext={session.activeIndex < ordered.length - 1}
         onExit={exitPractice}
@@ -108,7 +110,9 @@ export default function DictationArena() {
               </div>
               <div className="h-0.5 bg-white/10"><div className="h-full bg-mint transition-all duration-300" style={{ width: `${session.totalChars ? (session.typedCount / session.totalChars) * 100 : 0}%` }} /></div>
 
-              {session.activeSegment ? (
+              {!session.ready ? (
+                <div className="flex flex-1 items-center justify-center gap-2 text-xs text-white/60"><Loader2 size={16} className="animate-spin" />{t('practice.loadingProgress')}</div>
+              ) : session.activeSegment ? (
                 <DictationSlots
                   targetText={session.targetText}
                   typedValue={session.typedValue}

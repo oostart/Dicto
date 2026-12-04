@@ -5,8 +5,10 @@ import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import {
   closeDatabase,
+  completePracticeSegment,
   createProject,
   deleteProject,
+  getPracticeProgress,
   getProject,
   initDatabase,
   insertSegments,
@@ -15,7 +17,9 @@ import {
   mergeSegment,
   migrateProjectFolders,
   recordPractice,
+  resetPracticeProgress,
   rewriteSourcePaths,
+  savePracticePosition,
   saveRegion,
   splitSegment,
   updateSegment,
@@ -220,6 +224,10 @@ function registerIpcHandlers() {
   ipcMain.handle('segments:merge', (_event, id: number) => mergeSegment(id))
   ipcMain.handle('segments:update-times', (_event, id: number, start: number, end: number) => updateSegmentTimes(id, start, end))
   ipcMain.handle('practice:record', (_event, projectId: string, result: PracticeResult) => recordPractice(projectId, result))
+  ipcMain.handle('practice:get-progress', (_event, projectId: string) => getPracticeProgress(projectId))
+  ipcMain.handle('practice:save-position', (_event, projectId: string, segmentId: number) => savePracticePosition(projectId, segmentId))
+  ipcMain.handle('practice:complete-segment', (_event, projectId: string, segmentId: number, nextSegmentId: number | null) => completePracticeSegment(projectId, segmentId, nextSegmentId))
+  ipcMain.handle('practice:reset-progress', (_event, projectId: string, firstSegmentId: number) => resetPracticeProgress(projectId, firstSegmentId))
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', (_event, settings: AppSettings) => {
     const safeSettings: AppSettings = {

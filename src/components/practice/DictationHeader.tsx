@@ -11,6 +11,7 @@ interface Props {
   typedCount: number
   totalChars: number
   elapsed: number
+  completionPercent: number
   canPrev: boolean
   canNext: boolean
   onExit: () => void
@@ -27,6 +28,7 @@ export default function DictationHeader({
   typedCount,
   totalChars,
   elapsed,
+  completionPercent,
   canPrev,
   canNext,
   onExit,
@@ -48,6 +50,7 @@ export default function DictationHeader({
       <div className="flex items-center gap-3">
         <div className="glass-chip flex items-center gap-5 px-4 py-2">
           <Stat label={t('practice.correctChars')} value={`${typedCount} / ${totalChars}`} />
+          <Stat label={t('practice.completion')} value={`${completionPercent}%`} />
           <Stat label={t('practice.elapsed')} value={formatTime(elapsed)} />
         </div>
         <div className="glass-bar flex items-center overflow-hidden">

@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { PracticeResult, Project, Segment } from '../src/types'
+import type { PracticeProgress, PracticeResult, Project, Segment } from '../src/types'
 import { tm } from './i18n'
 import { projectFolderName } from './paths'
 
@@ -45,6 +45,23 @@ export function initDatabase(dir: string) {
       wpm INTEGER DEFAULT 0,
       practiced_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS practice_progress (
+      project_id TEXT PRIMARY KEY,
+      current_segment_id INTEGER,
+      completed_rounds INTEGER NOT NULL DEFAULT 0,
+      round_completed INTEGER NOT NULL DEFAULT 0,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+      FOREIGN KEY (current_segment_id) REFERENCES segments(id) ON DELETE SET NULL
+    );
+    CREATE TABLE IF NOT EXISTS practice_segment_completions (
+      project_id TEXT NOT NULL,
+      segment_id INTEGER NOT NULL,
+      completed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (project_id, segment_id),
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+      FOREIGN KEY (segment_id) REFERENCES segments(id) ON DELETE CASCADE
     );
   `)
 }
@@ -198,7 +215,9 @@ export function listProjects(): Project[] {
   return db.prepare(`
     SELECT p.*,
       (SELECT COUNT(*) FROM segments s WHERE s.project_id = p.id) AS segment_count,
-      (SELECT MAX(l.practiced_at) FROM practice_logs l WHERE l.project_id = p.id) AS last_practiced_at
+      (SELECT MAX(l.practiced_at) FROM practice_logs l WHERE l.project_id = p.id) AS last_practiced_at,
+      (SELECT COUNT(*) FROM practice_segment_completions c WHERE c.project_id = p.id) AS practice_completed_count,
+      COALESCE((SELECT completed_rounds FROM practice_progress pp WHERE pp.project_id = p.id), 0) AS practice_rounds
     FROM projects p ORDER BY p.updated_at DESC
   `).all() as Project[]
 }
@@ -293,6 +312,52 @@ export function updateSegmentTimes(id: number, start: number, end: number) {
   touchProjectBySegment(id)
   const projectId = projectIdOfSegment(id)
   if (projectId) writeProjectSnapshot(projectId)
+}
+
+export function getPracticeProgress(projectId: string): PracticeProgress {
+  const progress = db.prepare('SELECT current_segment_id, completed_rounds, round_completed FROM practice_progress WHERE project_id = ?').get(projectId) as {
+    current_segment_id: number | null
+    completed_rounds: number
+    round_completed: number
+  } | undefined
+  const completed = db.prepare('SELECT segment_id FROM practice_segment_completions WHERE project_id = ? ORDER BY segment_id').all(projectId) as Array<{ segment_id: number }>
+  return {
+    currentSegmentId: progress?.current_segment_id ?? null,
+    completedSegmentIds: completed.map((row) => row.segment_id),
+    completedRounds: progress?.completed_rounds ?? 0,
+    roundCompleted: Boolean(progress?.round_completed),
+  }
+}
+
+export function savePracticePosition(projectId: string, segmentId: number) {
+  db.prepare(`
+    INSERT INTO practice_progress (project_id, current_segment_id) VALUES (?, ?)
+    ON CONFLICT(project_id) DO UPDATE SET current_segment_id = excluded.current_segment_id, updated_at = CURRENT_TIMESTAMP
+  `).run(projectId, segmentId)
+}
+
+export function completePracticeSegment(projectId: string, segmentId: number, nextSegmentId: number | null): PracticeProgress {
+  db.transaction(() => {
+    savePracticePosition(projectId, nextSegmentId ?? segmentId)
+    db.prepare('INSERT OR IGNORE INTO practice_segment_completions (project_id, segment_id) VALUES (?, ?)').run(projectId, segmentId)
+    const total = (db.prepare('SELECT COUNT(*) AS count FROM segments WHERE project_id = ?').get(projectId) as { count: number }).count
+    const completed = (db.prepare('SELECT COUNT(*) AS count FROM practice_segment_completions WHERE project_id = ?').get(projectId) as { count: number }).count
+    if (total > 0 && completed === total) {
+      db.prepare(`
+        UPDATE practice_progress SET completed_rounds = completed_rounds + 1, round_completed = 1, updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = ? AND round_completed = 0
+      `).run(projectId)
+    }
+  })()
+  return getPracticeProgress(projectId)
+}
+
+export function resetPracticeProgress(projectId: string, firstSegmentId: number) {
+  db.transaction(() => {
+    savePracticePosition(projectId, firstSegmentId)
+    db.prepare('DELETE FROM practice_segment_completions WHERE project_id = ?').run(projectId)
+    db.prepare('UPDATE practice_progress SET round_completed = 0, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?').run(projectId)
+  })()
 }
 
 export function recordPractice(projectId: string, result: PracticeResult) {

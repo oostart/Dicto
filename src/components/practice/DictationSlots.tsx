@@ -27,7 +27,7 @@ function buildSlotGroups(text: string): Slot[][] {
   return groups
 }
 
-const slot = { height: 'h-14', font: 'text-[28px]', char: 'w-[24px]', space: 'w-[16px]', caret: 'h-9 w-[3px]', dash: 'w-[14px]', spaceDash: 'w-[9px]', area: 'gap-y-4 px-14 py-12', idleDash: 'bg-white/25', caretIdle: 'bg-white/35' }
+const slot = { height: 'h-14', font: 'text-[28px]', char: 'w-[20px]', space: 'w-[10px]', caret: 'h-9 w-[3px]', dash: 'w-[12px]', spaceDash: 'w-[7px]', area: 'gap-y-4 px-14 py-12', idleDash: 'bg-white/25', caretIdle: 'bg-white/35' }
 
 interface Props {
   targetText: string
@@ -72,7 +72,7 @@ export default function DictationSlots({
             {group.map((item, slotIndex) => {
               const width = item.char === ' ' ? slot.space : slot.char
               if (item.index < typedCount) {
-                return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center font-mono ${slot.font} font-semibold text-mint`}>{item.char}</span>
+                return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center font-sans tracking-[-0.03em] ${slot.font} font-semibold text-mint`}>{item.char}</span>
               }
               if (item.index === typedCount) {
                 return (
