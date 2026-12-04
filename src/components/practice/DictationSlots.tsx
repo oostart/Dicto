@@ -8,26 +8,20 @@ interface Slot {
   index: number
 }
 
-// 把句子拆成"单词组 + 空格格"，便于换行时只在词与词之间折行
+// 尾随空格归属前一个单词，既保留词间距，也避免空格单独换行
 function buildSlotGroups(text: string): Slot[][] {
   const groups: Slot[][] = []
   let word: Slot[] = []
   text.split('').forEach((char, index) => {
-    if (char === ' ') {
-      if (word.length) {
-        groups.push(word)
-        word = []
-      }
-      groups.push([{ char, index }])
-      return
-    }
     word.push({ char, index })
+    if (char === ' ') {
+      groups.push(word)
+      word = []
+    }
   })
   if (word.length) groups.push(word)
   return groups
 }
-
-const slot = { height: 'h-14', font: 'text-[28px]', char: 'w-[20px]', space: 'w-[10px]', caret: 'h-9 w-[3px]', dash: 'w-[12px]', spaceDash: 'w-[7px]', area: 'gap-y-4 px-14 py-12', idleDash: 'bg-white/25', caretIdle: 'bg-white/35' }
 
 interface Props {
   targetText: string
@@ -66,30 +60,36 @@ export default function DictationSlots({
 
   return (
     <div className="relative flex flex-1 flex-col transition-colors">
-      <div className={`flex flex-1 flex-wrap content-center items-center justify-center ${slot.area}`}>
-        {slotGroups.map((group, groupIndex) => (
-          <span key={groupIndex} className="inline-flex items-center">
-            {group.map((item, slotIndex) => {
-              const width = item.char === ' ' ? slot.space : slot.char
-              if (item.index < typedCount) {
-                return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center font-sans tracking-[-0.03em] ${slot.font} font-semibold text-mint`}>{item.char}</span>
-              }
-              if (item.index === typedCount) {
-                return (
-                  <span key={`${slotIndex}-${flashCount}`} className={`inline-flex ${slot.height} ${width} items-center justify-center ${flash ? 'animate-shake' : ''}`}>
-                    <span className={`${slot.caret} rounded-full ${focused ? 'animate-pulse bg-accent' : slot.caretIdle}`} />
-                  </span>
-                )
-              }
-              return <span key={slotIndex} className={`inline-flex ${slot.height} ${width} items-center justify-center`}><span className={`block h-[2px] ${item.char === ' ' ? slot.spaceDash : slot.dash} rounded-full ${slot.idleDash}`} /></span>
-            })}
-          </span>
-        ))}
+      <div className="flex flex-1 overflow-y-auto px-8 py-10">
+        <div className="m-auto flex w-full max-w-[620px] flex-wrap content-start items-baseline text-left font-sans text-[clamp(24px,2.1vw,32px)] font-medium leading-[1.8] tracking-normal">
+          {slotGroups.map((group, groupIndex) => {
+            const typedLength = group.filter((item) => item.index < typedCount).length
+            const typedPrefix = group.slice(0, typedLength).map((item) => item.char).join('')
+            return (
+              <span key={groupIndex} className="inline-flex max-w-full shrink-0 flex-wrap items-baseline">
+                {typedPrefix && <span className="max-w-full whitespace-pre-wrap break-words border-b-2 border-transparent pb-[0.14em] leading-[1.25] text-mint">{typedPrefix}</span>}
+                {group.slice(typedLength).map((item) => {
+                  const current = item.index === typedCount
+                  const space = item.char === ' '
+                  return (
+                    <span
+                      key={current ? `${item.index}-${flashCount}` : item.index}
+                      className={`relative inline-block whitespace-pre border-b-2 pb-[0.14em] leading-[1.25] ${space ? 'border-transparent' : current ? 'border-white/45' : 'border-white/20'} ${space ? '' : 'text-transparent'} ${current && flash ? 'animate-shake' : ''}`}
+                    >
+                      {space ? ' ' : item.char}
+                      {current && <span className={`absolute -left-[2px] top-0 h-[1.1em] w-[2px] rounded-full ${focused ? 'animate-pulse bg-accent' : 'bg-white/35'}`} />}
+                    </span>
+                  )
+                })}
+              </span>
+            )
+          })}
+        </div>
       </div>
 
       {!completed && hintLevel > 0 && hintToken && (
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center">
-          <div className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] text-white backdrop-blur"><Lightbulb size={11} /><span className="font-mono">{hintLevel === 1 ? `${hintToken.clean.charAt(0)}…` : hintToken.clean}</span></div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 font-sans text-xs font-medium text-white backdrop-blur"><Lightbulb size={12} /><span>{hintLevel === 1 ? `${hintToken.clean.charAt(0)}…` : hintToken.clean}</span></div>
         </div>
       )}
 
