@@ -171,7 +171,6 @@ export interface DesktopApi {
   resetPracticeProgress: (projectId: string, firstSegmentId: number) => Promise<void>
   getSettings: () => Promise<AppSettings>
   saveSettings: (settings: AppSettings) => Promise<void>
-  getLocalRuntimeStatus: () => Promise<{ ready: boolean; managed: boolean }>
   exportPack: (projectId: string) => Promise<PackExportResult>
   pickPack: () => Promise<PackPreview | null>
   previewPack: (packPath: string) => Promise<PackPreview>

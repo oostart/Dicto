@@ -16,7 +16,6 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const [dataDir, setDataDir] = useState<DataDirInfo | null>(null)
   const [relocating, setRelocating] = useState(false)
   const [relocateProgress, setRelocateProgress] = useState<RelocateProgress | null>(null)
-  const [runtimeState, setRuntimeState] = useState<'hidden' | 'checking' | 'ready' | 'missing'>('hidden')
   const isQwen = draft.provider === 'qwen'
   const isLocal = draft.provider === 'local'
   const activeKey = isQwen ? draft.qwenApiKey : draft.apiKey
@@ -26,23 +25,6 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
     void window.api.getDataDir().then(setDataDir).catch(() => setDataDir(null))
     return window.api.onRelocateProgress(setRelocateProgress)
   }, [])
-
-  // 本地识别组件只在 Windows 上自动安装，其他平台不展示这行状态
-  useEffect(() => {
-    if (!isLocal) {
-      setRuntimeState('hidden')
-      return
-    }
-    let active = true
-    setRuntimeState('checking')
-    void window.api.getLocalRuntimeStatus()
-      .then((status) => {
-        if (!active) return
-        setRuntimeState(status.managed ? (status.ready ? 'ready' : 'missing') : 'hidden')
-      })
-      .catch(() => { if (active) setRuntimeState('hidden') })
-    return () => { active = false }
-  }, [isLocal])
 
   const relocate = async () => {
     setError('')
@@ -118,17 +100,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
                 <button key={model} onClick={() => setDraft({ ...draft, localModel: model })} className={`rounded-lg border px-3 py-2.5 text-left transition ${draft.localModel === model ? 'border-accent bg-[#f0f2ff] text-accent' : 'border-[#e3e6ec] text-muted'}`}><span className="block font-mono text-sm font-semibold">{model}</span><span className="mt-1 block text-[10px]">{model === 'base.en' ? t('settings.modelFast') : t('settings.modelAccurate')}</span></button>
               ))}
             </div>
-            {runtimeState !== 'hidden' && (
-              <p className="mt-3 flex items-center gap-1.5 text-xs text-muted">
-                <span className="font-medium text-ink">{t('settings.localRuntime')}</span>
-                <span className={runtimeState === 'ready' ? 'text-mint' : ''}>
-                  {runtimeState === 'checking' ? t('settings.localRuntimeChecking')
-                    : runtimeState === 'ready' ? t('settings.localRuntimeReady')
-                    : t('settings.localRuntimeMissing')}
-                </span>
-              </p>
-            )}
-            <p className="mt-2 text-xs leading-5 text-muted">{t('settings.localHint')}</p>
+            <p className="mt-3 text-xs leading-5 text-muted">{t('settings.localHint')}</p>
           </section>
         )}
 

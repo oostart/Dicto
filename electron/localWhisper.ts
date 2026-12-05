@@ -7,7 +7,6 @@ import nodeNet from 'node:net'
 import path from 'node:path'
 import type { AppSettings } from '../src/types'
 import { tm } from './i18n'
-import { ensurePythonRuntime, localRuntimeStatus } from './pythonRuntime'
 import type { WhisperSegment } from './whisper'
 
 let child: ChildProcessWithoutNullStreams | null = null
@@ -113,7 +112,7 @@ function failureDetail(error: unknown) {
     if (lines.length) return lines.slice(-2).join(' ').slice(0, 240)
   }
   const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : ''
-  return code || (error instanceof Error ? error.message : String(error)) || tm('error.pythonExited')
+  return code || (error instanceof Error ? error.message : String(error)) || tm('error.localEngineExited')
 }
 
 export function stopLocalWhisper() {
@@ -161,29 +160,52 @@ function waitForReady(promise: Promise<void>, signal?: AbortSignal): Promise<voi
 }
 
 async function startServer(model: AppSettings['localModel'], dataDir: string): Promise<void> {
+  const packaged = app.isPackaged && !process.env.ELECTRON_RENDERER_URL
   const rootDir = projectRoot()
-  const scriptPath = app.isPackaged && !process.env.ELECTRON_RENDERER_URL
-    ? path.join(process.resourcesPath, 'python', 'asr_server.py')
+  const runtimeDir = packaged ? path.join(process.resourcesPath, 'local-runtime') : ''
+  const pythonPath = packaged
+    ? path.join(runtimeDir, 'python', ...(process.platform === 'win32' ? ['python.exe'] : ['bin', 'python3']))
+    : (process.env.LISTENWRITE_PYTHON || devVenvPython())
+  const scriptPath = packaged
+    ? path.join(runtimeDir, 'asr_server.py')
     : path.join(rootDir, 'python', 'asr_server.py')
   const modelDir = path.join(dataDir, 'models')
-  fs.mkdirSync(modelDir, { recursive: true })
+  const modelSource = packaged ? path.join(runtimeDir, 'models', model) : model
+
+  if (packaged) {
+    const requiredFiles = [
+      pythonPath,
+      scriptPath,
+      path.join(modelSource, 'config.json'),
+      path.join(modelSource, 'model.bin'),
+      path.join(modelSource, 'tokenizer.json'),
+    ]
+    if (requiredFiles.some((file) => !fs.existsSync(file))) {
+      throw new Error(tm('error.localPackageIncomplete'))
+    }
+  } else {
+    fs.mkdirSync(modelDir, { recursive: true })
+  }
+
   const port = await getFreePort()
   accessToken = randomUUID()
   stderrTail = ''
-  const pythonPath = await resolvePython(dataDir)
   const serverProcess = spawn(pythonPath, [
     '-u', scriptPath,
-    '--model', model,
+    '--model', modelSource,
     '--model-dir', modelDir,
     '--port', String(port),
     '--token', accessToken,
   ], {
-    cwd: rootDir,
+    cwd: packaged ? runtimeDir : rootDir,
     windowsHide: true,
     env: {
       ...process.env,
-      HF_HUB_OFFLINE: hasDownloadedModel(modelDir, model) ? '1' : '0',
+      HF_HUB_OFFLINE: packaged || hasDownloadedModel(modelDir, model) ? '1' : '0',
       HF_HUB_DISABLE_SYMLINKS_WARNING: '1',
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONDONTWRITEBYTECODE: '1',
     },
   })
   child = serverProcess
@@ -213,18 +235,14 @@ async function startServer(model: AppSettings['localModel'], dataDir: string): P
       if (!settled) {
         settled = true
         clearTimeout(timeout)
-        reject(new Error(tm('error.pythonStart', { detail: error.message })))
+        reject(new Error(tm('error.localWhisperStart', { detail: error.message })))
       }
     })
     serverProcess.once('exit', () => {
       if (!settled) {
         settled = true
         clearTimeout(timeout)
-        if (stderrTail.includes("No module named 'faster_whisper'") || stderrTail.includes('No module named "faster_whisper"')) {
-          reject(new Error(tm('error.fasterWhisperMissing')))
-        } else {
-          reject(new Error(tm('error.localWhisperStart', { detail: stderrTail.split('\n').slice(-4).join(' ') || tm('error.pythonExited') })))
-        }
+        reject(new Error(tm('error.localWhisperStart', { detail: stderrTail.split('\n').slice(-4).join(' ') || tm('error.localEngineExited') })))
       }
       if (child === serverProcess) {
         child = null
@@ -252,28 +270,6 @@ function devVenvPython() {
   return process.platform === 'win32'
     ? path.join(rootDir, '.venv', 'Scripts', 'python.exe')
     : path.join(rootDir, '.venv', 'bin', 'python')
-}
-
-// 首次使用本地识别时一次性准备好 Python 运行时与依赖；开发者已有的环境直接跳过
-export async function prepareLocalRuntime(
-  dataDir: string,
-  onProgress: (percent: number) => void,
-  signal?: AbortSignal,
-) {
-  if (process.env.LISTENWRITE_PYTHON) return
-  if (!app.isPackaged && fs.existsSync(devVenvPython())) return
-  if (localRuntimeStatus(dataDir).ready) return
-  await ensurePythonRuntime(dataDir, onProgress, signal)
-}
-
-async function resolvePython(dataDir: string) {
-  if (process.env.LISTENWRITE_PYTHON) return process.env.LISTENWRITE_PYTHON
-  const runtime = localRuntimeStatus(dataDir)
-  if (runtime.ready && runtime.pythonPath) return runtime.pythonPath
-  const venv = devVenvPython()
-  if (!app.isPackaged && fs.existsSync(venv)) return venv
-  // 正常流程里 prepareLocalRuntime 已装好，这里只兜底被跳过的调用
-  return ensurePythonRuntime(dataDir, () => {})
 }
 
 function getFreePort(): Promise<number> {

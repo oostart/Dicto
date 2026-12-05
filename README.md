@@ -23,7 +23,7 @@ Dicto 是一款本地优先的桌面听力训练工具。把真实的音视频�
 - **三种识别引擎**：
   - Groq `whisper-large-v3-turbo`（云端，速度快）
   - 通义 Qwen ASR（阿里云百炼，按 3 分钟切片识别）
-  - 本地 `faster-whisper`（离线运行，CPU INT8 推理，音频不出本机）
+  - 本地 `faster-whisper`（离线运行，CPU INT8 推理，音频不出本机；Python、依赖与 base.en / small.en 模型随包内置）
 - **大文件自动切片**：超过接口大小限制的音频会自动切分并并发识别，再按时间偏移合并为完整字幕。
 - **字幕校对**：波形 + 时间轴可视化，拖动句子边界、缩放时间轴、吸附对齐、在光标处拆分或合并下一句、精确到 0.01 秒的时间微调。
 - **听写练习**：确认练习区间后进入全屏听写，逐段播放与默写，提交后显示正确字符、用时与本次记录；可开启严格大小写。
@@ -55,9 +55,11 @@ Dicto/
 │  ├─ i18n/           # 中文与英文文案
 │  ├─ stores/         # 全局状态
 │  └─ utils/          # 文本比对、波形、格式化
-├─ python/            # 本地 faster-whisper HTTP 服务（仅监听 127.0.0.1）
+├─ python/            # 本地 faster-whisper HTTP 服务源码与依赖清单
+├─ scripts/           # 跨平台本地识别运行时与模型准备脚本
 ├─ build/             # 应用图标等打包资源
 ├─ data/              # 开发环境本地数据（数据库 / 模型 / 项目，已忽略）
+├─ dist/local-runtime/# 打包时生成的 Python、依赖与双模型（已忽略）
 └─ release/           # 打包产物（已忽略）
 ```
 
@@ -65,9 +67,9 @@ Dicto/
 
 - Node.js 18+
 - npm（仓库包含 `package-lock.json`）
-- Python 3.10+（推荐 3.11–3.13），仅使用本地识别时需要
+- 最终用户无需安装 Python；Windows、macOS、Linux 安装包均内置本地识别运行环境与两个模型
+- 仅开发本地识别服务时需要 Python 3.10+（推荐 3.11–3.13）
 - 无需单独安装 FFmpeg，`ffmpeg-static` 会随依赖提供
-- 主要开发与打包目标为 Windows 10 / 11
 
 ### 快速开始
 
@@ -79,7 +81,7 @@ npm install
 
 `npm install` 完成后会自动执行 `electron-rebuild -f -w better-sqlite3`，为当前 Electron 版本重建原生模块。
 
-如需使用本地识别，创建项目内的 Python 虚拟环境：
+如需在开发环境使用本地识别，创建项目内的 Python 虚拟环境（安装后的应用不需要这一步）：
 
 ```powershell
 # Windows
@@ -109,8 +111,11 @@ npm run dev
 | `npm run build` | 编译主进程、预加载脚本与渲染进程到 `out/` |
 | `npm run typecheck` | 运行 TypeScript 类型检查（`tsc --noEmit`） |
 | `npm run test` | 运行 Vitest 单元测试 |
-| `npm run pack` | 构建并用 electron-builder 打包，产物输出到 `release/` |
+| `npm run prepare:local-runtime` | 为当前平台准备独立 Python、识别依赖与 base.en / small.en 模型 |
+| `npm run pack` | 准备本地识别资源并用 electron-builder 打包，产物输出到 `release/` |
 | `npm run rebuild` | 强制重建 better-sqlite3 原生模块 |
+
+打包脚本在 Windows x64 使用 python.org 嵌入式 Python，在 macOS x64/ARM64、Linux x64/ARM64 使用 python-build-standalone，并把依赖与两个模型写入 `dist/local-runtime/`。原生依赖不能跨平台复用，请在对应系统和架构的构建机上分别执行打包。打包机需要联网；无法直连 Hugging Face 时可设置 `HF_ENDPOINT=https://hf-mirror.com`，也可通过 `DICTO_PIP_INDEX` 指定 pip 源。
 
 ### 使用流程
 
@@ -133,8 +138,9 @@ npm run dev
 
 ### 数据与隐私
 
-- 开发环境数据位于项目根目录 `data/`；打包版位于 `%APPDATA%\Dicto\data`（macOS 为 `~/Library/Application Support/Dicto/data`）。
-- 数据目录包含 `database.sqlite`、项目音频 `projects/` 与本地模型 `models/`；自定义位置记录在 `data-location.json`，路径不可用时会自动回退默认目录。
+- 开发环境数据位于项目根目录 `data/`；打包版位于 `%APPDATA%\Dicto\data`（macOS 为 `~/Library/Application Support/Dicto/data`，Linux 为 `~/.config/Dicto/data`）。
+- 数据目录包含 `database.sqlite` 与项目音频 `projects/`；自定义位置记录在 `data-location.json`，路径不可用时会自动回退默认目录。
+- 安装版的识别组件与两个模型位于安装目录 `resources/local-runtime`，不复制到数据目录，也不参与数据迁移；开发环境仍可能在 `data/models` 缓存模型。
 - 无账号、无遥测、无统计上报。
 - 选择云端引擎时，仅抽离后的音频会发送给对应服务用于识别；字幕与练习记录始终保存在本机。
 - 原始音视频不会被复制进练习库，只保存路径引用；源文件移动后可在播放器中重新定位。
@@ -144,17 +150,14 @@ npm run dev
 **`better-sqlite3` 报 ABI / 版本不匹配**
 执行 `npm run rebuild`，确保原生模块与当前 Electron 版本一致。
 
-**提示无法启动 Python 或未安装 `faster-whisper`**
-确认 Python 版本 ≥ 3.10，并在项目环境内执行 `python -m pip install -r python/requirements.txt`；也可以用 `LISTENWRITE_PYTHON` 指向已安装依赖的解释器。
-
-**首次本地识别很久没有进度**
-首次使用会把所选模型下载到 `data/models`，完成后即可离线识别。
+**提示安装包中的本地识别组件或模型不完整**
+安装包可能损坏或资源缺失，请重新下载并安装 Dicto；无需自行安装 Python 或模型。
 
 **Groq 返回 403**
 通常是网络或代理节点被拒绝，更换可用网络后重试。
 
 **数据目录迁移耗时较长 / 中断**
-迁移会复制全部项目与本地模型，请保持应用开启；失败时会自动回滚到原目录并重启。
+迁移会复制全部项目与数据库，请保持应用开启；失败时会自动回滚到原目录并重启。
 
 ### 许可证
 
@@ -162,7 +165,7 @@ npm run dev
 
 ### 致谢
 
-感谢 Electron、React、electron-vite、Tailwind CSS、Zustand、wavesurfer.js、better-sqlite3、FFmpeg / ffmpeg-static、faster-whisper，以及 Groq 与阿里云百炼提供的语音识别服务。各依赖的许可条款请参阅其各自仓库。
+感谢 Electron、React、electron-vite、Tailwind CSS、Zustand、wavesurfer.js、better-sqlite3、FFmpeg / ffmpeg-static、python-build-standalone、faster-whisper，以及 Groq 与阿里云百炼提供的语音识别服务。各依赖的许可条款请参阅其各自仓库。
 
 ---
 
@@ -176,7 +179,7 @@ Dicto is a local-first desktop trainer for intensive listening and dictation. Dr
 - **Three recognition engines**:
   - Groq `whisper-large-v3-turbo` (cloud, fast)
   - Qwen ASR via Alibaba Cloud Bailian (3-minute chunks)
-  - Local `faster-whisper` (fully offline, CPU INT8 inference, audio never leaves the machine)
+  - Local `faster-whisper` (fully offline, CPU INT8 inference, audio never leaves the machine; Python, dependencies and both models are bundled)
 - **Automatic chunking**: audio larger than an API limit is split, transcribed concurrently and merged back into a single sentence-level timeline.
 - **Subtitle proofreading**: waveform plus timeline, draggable sentence boundaries, zoom, snapping, split at cursor or merge with the next sentence, and time adjustment down to 0.01 s.
 - **Dictation practice**: pick a practice region, go full screen and dictate segment by segment. Results show correct characters, elapsed time and a saved practice record; strict case matching is optional.
@@ -208,9 +211,11 @@ Dicto/
 │  ├─ i18n/           # Chinese and English strings
 │  ├─ stores/         # Global state
 │  └─ utils/          # Text matching, waveform, formatting
-├─ python/            # Local faster-whisper HTTP service (bound to 127.0.0.1)
+├─ python/            # Local faster-whisper HTTP service source and dependency list
+├─ scripts/           # Cross-platform local runtime and model preparation scripts
 ├─ build/             # Packaging assets such as the app icon
 ├─ data/              # Local dev data (database / models / projects, ignored)
+├─ dist/local-runtime/# Generated Python, dependencies and both models (ignored)
 └─ release/           # Build output (ignored)
 ```
 
@@ -218,9 +223,9 @@ Dicto/
 
 - Node.js 18+
 - npm (the repo ships a `package-lock.json`)
-- Python 3.10+ (3.11–3.13 recommended), only needed for local recognition
+- End users do not need Python; Windows, macOS and Linux packages bundle the local recognition runtime and both models
+- Python 3.10+ (3.11–3.13 recommended) is only needed when developing the local recognition service
 - No separate FFmpeg installation required; `ffmpeg-static` provides the binary
-- Developed and packaged primarily for Windows 10 / 11
 
 ### Getting Started
 
@@ -232,7 +237,7 @@ npm install
 
 The `postinstall` hook runs `electron-rebuild -f -w better-sqlite3` to rebuild the native module against the current Electron version.
 
-For local recognition, create a project-local Python environment:
+For local recognition during development, create a project-local Python environment (installed apps do not need this):
 
 ```powershell
 # Windows
@@ -262,8 +267,11 @@ The app prefers the `.venv` inside the project. To use another interpreter, poin
 | `npm run build` | Compile main, preload and renderer into `out/` |
 | `npm run typecheck` | Run the TypeScript type checker (`tsc --noEmit`) |
 | `npm run test` | Run unit tests with Vitest |
-| `npm run pack` | Build and package with electron-builder into `release/` |
+| `npm run prepare:local-runtime` | Prepare standalone Python, recognition dependencies and both models for the current platform |
+| `npm run pack` | Prepare local recognition resources and package with electron-builder into `release/` |
 | `npm run rebuild` | Force a rebuild of the better-sqlite3 native module |
+
+The packaging script uses the python.org embeddable distribution on Windows x64 and python-build-standalone on macOS x64/ARM64 and Linux x64/ARM64, then writes dependencies and both models into `dist/local-runtime/`. Native dependencies are not portable across targets, so package each operating system and architecture on a matching build machine. The build machine needs network access; set `HF_ENDPOINT=https://hf-mirror.com` if Hugging Face is unreachable, or use `DICTO_PIP_INDEX` to choose a pip index.
 
 ### Usage
 
@@ -286,8 +294,9 @@ Shortcuts:
 
 ### Data & Privacy
 
-- Dev data lives in `data/` at the project root; packaged builds use `%APPDATA%\Dicto\data` (`~/Library/Application Support/Dicto/data` on macOS).
-- The data directory holds `database.sqlite`, project audio under `projects/` and local models under `models/`; a custom location is stored in `data-location.json`, with automatic fallback if it becomes unavailable.
+- Dev data lives in `data/` at the project root; packaged builds use `%APPDATA%\Dicto\data` (`~/Library/Application Support/Dicto/data` on macOS, `~/.config/Dicto/data` on Linux).
+- The data directory holds `database.sqlite` and project audio under `projects/`; a custom location is stored in `data-location.json`, with automatic fallback if it becomes unavailable.
+- Installed builds keep the recognition runtime and both models in `resources/local-runtime`; they are not copied into the data directory or migrated with it. Development builds may still cache models in `data/models`.
 - No accounts, no telemetry, no analytics.
 - With a cloud engine, only the extracted audio is sent to that provider for recognition; subtitles and practice records always stay local.
 - Original media is never copied into the library, only referenced; if a source file moves you can relocate it from the player.
@@ -297,17 +306,14 @@ Shortcuts:
 **`better-sqlite3` throws an ABI / version mismatch**
 Run `npm run rebuild` so the native module matches the current Electron version.
 
-**Python cannot be started or `faster-whisper` is missing**
-Check that Python is ≥ 3.10 and run `python -m pip install -r python/requirements.txt` inside the project environment, or set `LISTENWRITE_PYTHON` to an interpreter that has the dependency.
-
-**First local transcription appears stuck**
-The selected model is being downloaded into `data/models`; later runs work offline.
+**The installed local engine or model is incomplete**
+The package may be damaged or missing resources. Download and reinstall Dicto; no separate Python or model installation is needed.
 
 **Groq returns 403**
 The network or proxy node is being rejected. Switch to a working network and retry.
 
 **Data migration takes long or gets interrupted**
-Migration copies every project and local model, so keep the app open. On failure it rolls back to the previous directory and restarts.
+Migration copies every project and the database, so keep the app open. On failure it rolls back to the previous directory and restarts.
 
 ### License
 
@@ -315,7 +321,7 @@ Released under the [Apache License 2.0](./LICENSE). Copyright 2026 oostart.
 
 ### Acknowledgements
 
-Thanks to Electron, React, electron-vite, Tailwind CSS, Zustand, wavesurfer.js, better-sqlite3, FFmpeg / ffmpeg-static, faster-whisper, and the speech recognition services from Groq and Alibaba Cloud Bailian. Please refer to each project for its own license terms.
+Thanks to Electron, React, electron-vite, Tailwind CSS, Zustand, wavesurfer.js, better-sqlite3, FFmpeg / ffmpeg-static, python-build-standalone, faster-whisper, and the speech recognition services from Groq and Alibaba Cloud Bailian. Please refer to each project for its own license terms.
 
 <div align="center">
   <sub>If Dicto helps your listening practice, a star is appreciated.</sub>

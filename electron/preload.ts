@@ -28,7 +28,6 @@ const api = {
   resetPracticeProgress: (projectId: string, firstSegmentId: number) => ipcRenderer.invoke('practice:reset-progress', projectId, firstSegmentId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),
-  getLocalRuntimeStatus: () => ipcRenderer.invoke('local-runtime:status'),
   exportPack: (projectId: string) => ipcRenderer.invoke('pack:export', projectId),
   pickPack: () => ipcRenderer.invoke('pack:pick'),
   previewPack: (packPath: string) => ipcRenderer.invoke('pack:preview', packPath),

@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node electron/vitest-runner.cjs",
     "start": "electron-vite preview",
-    "pack": "npm run build && electron-builder",
+    "prepare:local-runtime": "node scripts/prepare-local-runtime.mjs",
+    "pack": "npm run build && npm run prepare:local-runtime && electron-builder --publish never",
     "rebuild": "electron-rebuild -f -w better-sqlite3",
     "postinstall": "electron-rebuild -f -w better-sqlite3"
   },
@@ -61,7 +62,7 @@
       "node_modules/ffmpeg-static/**/*"
     ],
     "extraResources": [
-      { "from": "python", "to": "python", "filter": ["**/*"] }
+      { "from": "dist/local-runtime", "to": "local-runtime", "filter": ["**/*"] }
     ],
     "win": {
       "target": "nsis",
@@ -69,6 +70,10 @@
     },
     "mac": {
       "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Education"
     }
   }
 }
