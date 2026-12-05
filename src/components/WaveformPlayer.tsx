@@ -3,7 +3,9 @@ import WaveSurfer from 'wavesurfer.js'
 import { AlertTriangle, AudioLines, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
 import { useT } from '../i18n/useT'
+import { useAppStore } from '../stores/useAppStore'
 import { clamp, formatTime } from '../utils/format'
+import { formatShortcut } from '../utils/shortcuts'
 import { PLAYBACK_RATES } from '../utils/playback'
 import { computeWaveformPeak, renderWaveformEnvelope } from '../utils/waveform'
 import { useMediaSource } from './useMediaSource'
@@ -40,6 +42,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
   ref,
 ) {
   const t = useT()
+  const shortcuts = useAppStore((state) => state.settings.shortcuts)
   const scrollRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const waveHostRef = useRef<HTMLDivElement>(null)
@@ -376,17 +379,17 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
 
         <div className="flex items-center justify-between border-t border-white/10 px-3 py-2">
           <div className="flex items-center gap-1">
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title={t('player.replayTab')}><RotateCcw size={16} /></button>
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title={t('player.back3Ctrl')}><SkipBack size={17} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); restart() }} title={t('player.replayShortcut', { keys: formatShortcut(shortcuts.practiceReplay) })}><RotateCcw size={16} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(-3) }} title={t('player.back3Shortcut', { keys: formatShortcut(shortcuts.practiceSeekBackward) })}><SkipBack size={17} /></button>
             <button
               onClick={(event) => { event.currentTarget.blur(); toggle() }}
               disabled={!ready}
               className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#0b1020] transition hover:bg-white/80 disabled:opacity-40"
-              title={t('player.playPauseCtrl')}
+              title={t('player.playPauseShortcut', { keys: formatShortcut(shortcuts.practicePlayPause) })}
             >
               {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
             </button>
-            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title={t('player.forward3Ctrl')}><SkipForward size={17} /></button>
+            <button className="glass-btn" onClick={(event) => { event.currentTarget.blur(); seek(3) }} title={t('player.forward3Shortcut', { keys: formatShortcut(shortcuts.practiceSeekForward) })}><SkipForward size={17} /></button>
             <div className="ml-3 font-mono text-[11px] tabular-nums text-white/50">
               <span className="text-white">{formatTime(currentTime, true)}</span>
               <span className="mx-1.5 text-white/25">/</span>

@@ -2,7 +2,9 @@ import type { RefObject } from 'react'
 import { AlertTriangle, AudioLines, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react'
 import type { Project } from '../../types'
 import { useT } from '../../i18n/useT'
+import { useAppStore } from '../../stores/useAppStore'
 import { formatTime } from '../../utils/format'
+import { formatShortcut } from '../../utils/shortcuts'
 import { PLAYBACK_RATES } from '../../utils/playback'
 
 interface Props {
@@ -52,6 +54,7 @@ export default function TimelineVideoPane({
   onSeekBy,
 }: Props) {
   const t = useT()
+  const shortcuts = useAppStore((state) => state.settings.shortcuts)
   return (
     <section className="panel col-start-2 row-start-1 flex h-full min-h-0 flex-col overflow-hidden">
       <div className="relative flex min-h-0 flex-1 items-center justify-center bg-[#111728]">
@@ -112,7 +115,7 @@ export default function TimelineVideoPane({
             onClick={(event) => { event.currentTarget.blur(); onToggle() }}
             disabled={!ready}
             className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition hover:bg-accent disabled:opacity-40"
-            title={t('player.playPause')}
+            title={t('player.playPause', { keys: `${formatShortcut(shortcuts.editorPlayPause)} / ${formatShortcut(shortcuts.editorPlayPauseIdle)}` })}
           >
             {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
           </button>

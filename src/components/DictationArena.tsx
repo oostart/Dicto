@@ -3,15 +3,20 @@ import { ArrowRight, CheckCircle2, Headphones, Loader2, RotateCcw, Target } from
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
+import type { ShortcutAction } from '../types'
+import { isModifierOnlyShortcut, matchesShortcut } from '../utils/shortcuts'
 import DictationHeader from './practice/DictationHeader'
 import DictationSlots from './practice/DictationSlots'
 import DictationFooter from './practice/DictationFooter'
 import { useDictationSession } from '../hooks/useDictationSession'
 
+const PRACTICE_ACTIONS = ['practiceExit', 'practicePlayPause', 'practiceReplay', 'practiceSeekBackward', 'practiceSeekForward', 'practiceHint', 'practiceFinish'] as const
+
 export default function DictationArena() {
   const { currentProject: project, segments, region, setRegion, setView, settings } = useAppStore()
   const t = useT()
   const playerRef = useRef<WaveformPlayerHandle>(null)
+  const pendingModifierRef = useRef<{ action: ShortcutAction; code: string; used: boolean } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
 
@@ -31,39 +36,54 @@ export default function DictationArena() {
   }, [])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      // 输入法/部分键盘下 Space 的 key 可能不是空格字符，统一用 code 判定
-      const isSpace = event.code === 'Space' || event.key === ' '
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        void exitPractice()
-        return
-      }
-      if (event.ctrlKey && isSpace) {
-        event.preventDefault()
-        if (!event.repeat) playerRef.current?.toggle()
-        return
-      }
-      if (event.key === 'Tab') {
-        event.preventDefault()
-        playerRef.current?.restart()
-      } else if (event.ctrlKey && event.key === 'ArrowLeft') {
-        event.preventDefault()
-        playerRef.current?.seek(-3)
-      } else if (event.ctrlKey && event.key === 'ArrowRight') {
-        event.preventDefault()
-        playerRef.current?.seek(3)
-      } else if (event.altKey && event.key.toLowerCase() === 'h') {
-        event.preventDefault()
-        session.showHint()
-      } else if (event.ctrlKey && event.key === 'Enter') {
-        event.preventDefault()
-        session.finishEarly()
-      }
+    const shortcuts = settings.shortcuts
+    const runShortcut = (action: ShortcutAction) => {
+      if (action === 'practiceExit') void exitPractice()
+      else if (action === 'practicePlayPause') playerRef.current?.toggle()
+      else if (action === 'practiceReplay') playerRef.current?.restart()
+      else if (action === 'practiceSeekBackward') playerRef.current?.seek(-3)
+      else if (action === 'practiceSeekForward') playerRef.current?.seek(3)
+      else if (action === 'practiceHint') session.showHint()
+      else if (action === 'practiceFinish') session.finishEarly()
     }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('[data-shortcut-recorder]')) return
+      const pending = pendingModifierRef.current
+      if (pending) {
+        if (pending.code === event.code) {
+          event.preventDefault()
+          return
+        }
+        pending.used = true
+      }
+      const action = PRACTICE_ACTIONS.find((item) => matchesShortcut(event, shortcuts[item]))
+      if (!action) return
+      event.preventDefault()
+      if (isModifierOnlyShortcut(shortcuts[action])) {
+        if (!event.repeat) pendingModifierRef.current = { action, code: event.code, used: false }
+        return
+      }
+      if (action === 'practicePlayPause' && event.repeat) return
+      runShortcut(action)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      const pending = pendingModifierRef.current
+      if (!pending || pending.code !== event.code) return
+      pendingModifierRef.current = null
+      event.preventDefault()
+      if (!pending.used) runShortcut(pending.action)
+    }
+    const clearPending = () => { pendingModifierRef.current = null }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [session.finishEarly, session.showHint, exitPractice])
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', clearPending)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', clearPending)
+      clearPending()
+    }
+  }, [settings.shortcuts, session.finishEarly, session.showHint, exitPractice])
 
   if (!project) return null
 

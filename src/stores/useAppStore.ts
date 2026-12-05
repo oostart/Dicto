@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { setLocale as setCoreLocale, t } from '../i18n'
 import type { AppSettings, Locale, Project, Region, Segment } from '../types'
+import { DEFAULT_SHORTCUTS } from '../utils/shortcuts'
 
 type View = 'library' | 'editor' | 'practice'
 
@@ -30,7 +31,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   projects: [],
   currentProject: null,
   segments: [],
-  settings: { provider: 'local', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, strictCase: false, snapEnabled: true, locale: 'en' },
+  settings: { provider: 'local', apiKey: '', qwenApiKey: '', localModel: 'small.en', playbackRate: 1, strictCase: false, snapEnabled: true, locale: 'en', shortcuts: { ...DEFAULT_SHORTCUTS } },
   region: null,
   loading: true,
 

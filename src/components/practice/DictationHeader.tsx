@@ -2,6 +2,8 @@ import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Segment } from '../../types'
 import { useT } from '../../i18n/useT'
 import { formatTime } from '../../utils/format'
+import { formatShortcut } from '../../utils/shortcuts'
+import { useAppStore } from '../../stores/useAppStore'
 
 interface Props {
   projectTitle: string
@@ -36,10 +38,11 @@ export default function DictationHeader({
   onNext,
 }: Props) {
   const t = useT()
+  const exitShortcut = useAppStore((state) => state.settings.shortcuts.practiceExit)
   return (
     <div className="glass-bar relative z-10 mx-6 mt-5 flex shrink-0 items-center justify-between gap-4 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3">
-        <button className="glass-btn" onClick={onExit} title={t('practice.exit')}><ArrowLeft size={17} /></button>
+        <button className="glass-btn" onClick={onExit} title={t('practice.exit', { keys: formatShortcut(exitShortcut) })}><ArrowLeft size={17} /></button>
         <div className="min-w-0">
           <h1 className="truncate text-[15px] font-bold">{projectTitle}</h1>
           <p className="mt-0.5 font-mono text-[10px] text-white/60">

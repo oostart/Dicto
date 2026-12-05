@@ -44,6 +44,7 @@ import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
 import { setMainLocale, tm } from './i18n'
 import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
+import { DEFAULT_SHORTCUTS, normalizeShortcuts } from '../src/utils/shortcuts'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'local-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -69,11 +70,13 @@ const defaultSettings: AppSettings = {
   strictCase: false,
   snapEnabled: true,
   locale: 'en',
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 }
 
 function getSettings(): AppSettings {
   try {
-    return { ...defaultSettings, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) }
+    const stored = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    return { ...defaultSettings, ...stored, shortcuts: normalizeShortcuts(stored.shortcuts) }
   } catch {
     return { ...defaultSettings }
   }
@@ -239,6 +242,7 @@ function registerIpcHandlers() {
       strictCase: Boolean(settings.strictCase),
       snapEnabled: settings.snapEnabled !== false,
       locale: settings.locale === 'zh' ? 'zh' : 'en',
+      shortcuts: normalizeShortcuts(settings.shortcuts),
     }
     fs.writeFileSync(configPath, JSON.stringify(safeSettings, null, 2), 'utf8')
     setMainLocale(safeSettings.locale)

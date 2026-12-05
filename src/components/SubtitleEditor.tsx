@@ -3,17 +3,20 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Scissors } f
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
-import type { Segment } from '../types'
+import type { Segment, ShortcutAction } from '../types'
 import { clamp, formatTime, formatTimePrecise, parseTimeInput } from '../utils/format'
+import { formatShortcut, isModifierOnlyShortcut, matchesShortcut } from '../utils/shortcuts'
 
 const MIN_SPAN = 0.1
 const ROW1_MIN = 300
 const ROW1_MAX = 420
+const EDITOR_ACTIONS = ['editorPlayPause', 'editorPlayPauseIdle', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine'] as const
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
   const t = useT()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
+  const pendingModifierRef = useRef<{ action: ShortcutAction; code: string; used: boolean } | null>(null)
   // 键盘 Tab 重播时需要读取当前选中句，避免把监听器绑到会频繁变化的状态上
   const activeSegmentRef = useRef<Segment | null>(null)
   const persistedTimesRef = useRef<Map<number, { start: number; end: number }>>(new Map())
@@ -55,38 +58,59 @@ export default function SubtitleEditor() {
     }
   }, [localSegments, activeId])
 
-  // Ctrl + Space 播放 / 暂停；Tab 重播当前句；空格与方向键在非输入状态下生效
+  // 输入时仅启用全局播放键，其余快捷键只在非输入状态下生效
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      const typing = Boolean(target?.closest('input, textarea, [contenteditable="true"]'))
-      const isSpace = event.code === 'Space' || event.key === ' '
-      if (event.ctrlKey && isSpace) {
-        event.preventDefault()
-        if (!event.repeat) timelineRef.current?.toggle()
-        return
-      }
-      if (typing) return
-      if (event.key === 'Tab') {
-        event.preventDefault()
+    const shortcuts = settings.shortcuts
+    const runShortcut = (action: ShortcutAction) => {
+      if (action === 'editorPlayPause' || action === 'editorPlayPauseIdle') timelineRef.current?.toggle()
+      else if (action === 'editorReplay') {
         const segment = activeSegmentRef.current
         if (segment) timelineRef.current?.playSpan(segment.start_time, segment.end_time)
-        return
-      }
-      if (isSpace) {
-        event.preventDefault()
-        if (!event.repeat) timelineRef.current?.toggle()
-        return
-      }
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault()
-        const step = event.shiftKey ? 0.1 : 1
-        timelineRef.current?.seekBy(event.key === 'ArrowLeft' ? -step : step)
-      }
+      } else if (action === 'editorSeekBackward') timelineRef.current?.seekBy(-1)
+      else if (action === 'editorSeekForward') timelineRef.current?.seekBy(1)
+      else if (action === 'editorSeekBackwardFine') timelineRef.current?.seekBy(-0.1)
+      else if (action === 'editorSeekForwardFine') timelineRef.current?.seekBy(0.1)
     }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('[data-shortcut-recorder]')) return
+      const pending = pendingModifierRef.current
+      if (pending) {
+        if (pending.code === event.code) {
+          event.preventDefault()
+          return
+        }
+        pending.used = true
+      }
+      const target = event.target as HTMLElement | null
+      const typing = Boolean(target?.closest('input, textarea, [contenteditable="true"]'))
+      const action = EDITOR_ACTIONS.find((item) => (!typing || item === 'editorPlayPause') && matchesShortcut(event, shortcuts[item]))
+      if (!action) return
+      event.preventDefault()
+      if (isModifierOnlyShortcut(shortcuts[action])) {
+        if (!event.repeat) pendingModifierRef.current = { action, code: event.code, used: false }
+        return
+      }
+      if ((action === 'editorPlayPause' || action === 'editorPlayPauseIdle') && event.repeat) return
+      runShortcut(action)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      const pending = pendingModifierRef.current
+      if (!pending || pending.code !== event.code) return
+      pendingModifierRef.current = null
+      event.preventDefault()
+      if (!pending.used) runShortcut(pending.action)
+    }
+    const clearPending = () => { pendingModifierRef.current = null }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [])
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', clearPending)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', clearPending)
+      clearPending()
+    }
+  }, [settings.shortcuts])
 
   const ordered = useMemo(() => [...localSegments].sort((a, b) => a.seq_index - b.seq_index), [localSegments])
   const activeSegment = localSegments.find((segment) => segment.id === activeId) ?? null
@@ -272,9 +296,11 @@ export default function SubtitleEditor() {
             <div className="mt-4 rounded-lg bg-[#f7f8fb] p-2.5">
               <p className="text-[10px] font-semibold text-muted">{t('editor.shortcuts')}</p>
               <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
-                <li>{t('editor.shortcutSpace')}</li>
-                <li>{t('editor.shortcutTab')}</li>
-                <li>{t('editor.shortcutArrows')}</li>
+                <li>{t('editor.shortcutPlayPause', { keys: formatShortcut(settings.shortcuts.editorPlayPause) })}</li>
+                <li>{t('editor.shortcutPlayPauseIdle', { keys: formatShortcut(settings.shortcuts.editorPlayPauseIdle) })}</li>
+                <li>{t('editor.shortcutReplay', { keys: formatShortcut(settings.shortcuts.editorReplay) })}</li>
+                <li>{t('editor.shortcutSeek', { backward: formatShortcut(settings.shortcuts.editorSeekBackward), forward: formatShortcut(settings.shortcuts.editorSeekForward) })}</li>
+                <li>{t('editor.shortcutSeekFine', { backward: formatShortcut(settings.shortcuts.editorSeekBackwardFine), forward: formatShortcut(settings.shortcuts.editorSeekForwardFine) })}</li>
                 <li>{t('editor.shortcutShiftDrag')}</li>
                 <li>{t('editor.shortcutCtrlWheel')}</li>
                 <li>{t('editor.shortcutDoubleClick')}</li>

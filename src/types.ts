@@ -31,6 +31,24 @@ export type TranscriptionProvider = 'groq' | 'qwen' | 'local'
 export type LocalWhisperModel = 'base.en' | 'small.en'
 export type Locale = 'en' | 'zh'
 
+export type ShortcutAction =
+  | 'practiceReplay'
+  | 'practicePlayPause'
+  | 'practiceSeekBackward'
+  | 'practiceSeekForward'
+  | 'practiceHint'
+  | 'practiceFinish'
+  | 'practiceExit'
+  | 'editorPlayPause'
+  | 'editorPlayPauseIdle'
+  | 'editorReplay'
+  | 'editorSeekBackward'
+  | 'editorSeekForward'
+  | 'editorSeekBackwardFine'
+  | 'editorSeekForwardFine'
+
+export type ShortcutMap = Record<ShortcutAction, string>
+
 export interface AppSettings {
   provider: TranscriptionProvider
   apiKey: string
@@ -40,6 +58,7 @@ export interface AppSettings {
   strictCase: boolean
   snapEnabled: boolean
   locale: Locale
+  shortcuts: ShortcutMap
 }
 
 export interface PracticeResult {

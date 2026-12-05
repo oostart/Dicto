@@ -1,10 +1,38 @@
-import { useEffect, useState } from 'react'
-import { AudioLines, Check, Cpu, Eye, EyeOff, FolderOpen, HardDrive, KeyRound, Loader2 } from 'lucide-react'
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { AudioLines, Check, Cpu, Eye, EyeOff, FolderOpen, HardDrive, Keyboard, KeyRound, Loader2, RotateCcw } from 'lucide-react'
 import Modal from './Modal'
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
 import { PLAYBACK_RATES } from '../utils/playback'
-import type { AppSettings, DataDirInfo, RelocateProgress } from '../types'
+import { DEFAULT_SHORTCUTS, formatShortcut, hasShortcutConflict, isModifierOnlyShortcut, shortcutFromEvent } from '../utils/shortcuts'
+import type { AppSettings, DataDirInfo, RelocateProgress, ShortcutAction } from '../types'
+
+const SHORTCUT_GROUPS = [
+  {
+    title: 'settings.shortcutsPractice',
+    items: [
+      ['practiceReplay', 'settings.shortcutPracticeReplay'],
+      ['practicePlayPause', 'settings.shortcutPracticePlayPause'],
+      ['practiceSeekBackward', 'settings.shortcutPracticeSeekBackward'],
+      ['practiceSeekForward', 'settings.shortcutPracticeSeekForward'],
+      ['practiceHint', 'settings.shortcutPracticeHint'],
+      ['practiceFinish', 'settings.shortcutPracticeFinish'],
+      ['practiceExit', 'settings.shortcutPracticeExit'],
+    ],
+  },
+  {
+    title: 'settings.shortcutsEditor',
+    items: [
+      ['editorPlayPause', 'settings.shortcutEditorPlayPause'],
+      ['editorPlayPauseIdle', 'settings.shortcutEditorPlayPauseIdle'],
+      ['editorReplay', 'settings.shortcutEditorReplay'],
+      ['editorSeekBackward', 'settings.shortcutEditorSeekBackward'],
+      ['editorSeekForward', 'settings.shortcutEditorSeekForward'],
+      ['editorSeekBackwardFine', 'settings.shortcutEditorSeekBackwardFine'],
+      ['editorSeekForwardFine', 'settings.shortcutEditorSeekForwardFine'],
+    ],
+  },
+] as const
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const { settings, setSettings } = useAppStore()
@@ -16,10 +44,23 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const [dataDir, setDataDir] = useState<DataDirInfo | null>(null)
   const [relocating, setRelocating] = useState(false)
   const [relocateProgress, setRelocateProgress] = useState<RelocateProgress | null>(null)
+  const [recordingAction, setRecordingAction] = useState<ShortcutAction | null>(null)
   const isQwen = draft.provider === 'qwen'
   const isLocal = draft.provider === 'local'
   const activeKey = isQwen ? draft.qwenApiKey : draft.apiKey
   const providerName = isQwen ? t('settings.providerQwen') : isLocal ? t('settings.providerLocal') : 'Groq'
+  const shortcutConflict = hasShortcutConflict(draft.shortcuts, 'practice') || hasShortcutConflict(draft.shortcuts, 'editor')
+
+  // 组合键在主键按下时录制，单独修饰键在松开时录制，避免 Ctrl 被提前提交
+  const captureShortcut = (event: ReactKeyboardEvent<HTMLButtonElement>, action: ShortcutAction, onRelease = false) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat) return
+    const binding = shortcutFromEvent(event.nativeEvent)
+    if (!binding || isModifierOnlyShortcut(binding) !== onRelease) return
+    setDraft((current) => ({ ...current, shortcuts: { ...current.shortcuts, [action]: binding } }))
+    setRecordingAction(null)
+  }
 
   useEffect(() => {
     void window.api.getDataDir().then(setDataDir).catch(() => setDataDir(null))
@@ -50,6 +91,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   }
 
   const save = async () => {
+    if (shortcutConflict) return
     setSaving(true)
     setError('')
     try {
@@ -113,6 +155,38 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
+        <section>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold"><Keyboard size={16} className="text-accent" />{t('settings.shortcuts')}</div>
+            <button className="btn-secondary px-2.5 py-1.5 text-[11px]" onClick={() => { setRecordingAction(null); setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } }) }}><RotateCcw size={13} />{t('settings.resetShortcuts')}</button>
+          </div>
+          <p className="text-xs leading-5 text-muted">{t('settings.shortcutsHint')}</p>
+          <div className="mt-4 space-y-4">
+            {SHORTCUT_GROUPS.map((group) => (
+              <div key={group.title} className="rounded-xl border border-[#e8eaf0] p-3">
+                <h3 className="mb-2 text-xs font-semibold text-muted">{t(group.title)}</h3>
+                <div className="divide-y divide-[#eef0f4]">
+                  {group.items.map(([action, label]) => (
+                    <div key={action} className="flex items-center justify-between gap-4 py-2 first:pt-0 last:pb-0">
+                      <span className="text-xs text-ink">{t(label)}</span>
+                      <button
+                        type="button"
+                        data-shortcut-recorder={recordingAction === action ? true : undefined}
+                        onClick={() => setRecordingAction(action)}
+                        onBlur={() => setRecordingAction(null)}
+                        onKeyDown={(event) => { if (recordingAction === action) captureShortcut(event, action) }}
+                        onKeyUp={(event) => { if (recordingAction === action) captureShortcut(event, action, true) }}
+                        className={`min-w-28 rounded-lg border px-3 py-1.5 text-right font-mono text-[11px] transition ${recordingAction === action ? 'border-accent bg-[#f0f2ff] text-accent' : 'border-[#dfe3eb] bg-[#fafbfc] text-muted hover:border-accent hover:text-ink'}`}
+                      >{recordingAction === action ? t('settings.recordingShortcut') : formatShortcut(draft.shortcuts[action])}</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          {shortcutConflict && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{t('settings.shortcutConflict')}</p>}
+        </section>
+
         <section className="space-y-3 rounded-xl border border-[#e8eaf0] p-4">
           <Toggle label={t('settings.strictCase')} description={t('settings.strictCaseDesc')} checked={draft.strictCase} onChange={(strictCase) => setDraft({ ...draft, strictCase })} />
         </section>
@@ -144,7 +218,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
       </div>
       <footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4">
         <button className="btn-secondary" onClick={onClose}>{t('common.cancel')}</button>
-        <button className="btn-accent min-w-24" onClick={() => void save()} disabled={saving || relocating}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}{t('settings.save')}</button>
+        <button className="btn-accent min-w-24" onClick={() => void save()} disabled={saving || relocating || shortcutConflict}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}{t('settings.save')}</button>
       </footer>
     </Modal>
   )

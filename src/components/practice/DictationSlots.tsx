@@ -106,8 +106,6 @@ export default function DictationSlots({
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.preventDefault()
-          // 播放快捷键不能被当作文本输入写入
-          if (event.ctrlKey && (event.code === 'Space' || event.key === ' ')) event.preventDefault()
         }}
         readOnly={completed}
         aria-label={t('practice.inputLabel')}
