@@ -8,8 +8,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   practiceHint: 'Alt+H',
   practiceFinish: 'Ctrl+Enter',
   practiceExit: 'Escape',
-  editorPlayPause: 'Ctrl+Space',
-  editorPlayPauseIdle: 'Space',
+  editorPlayPause: 'Space',
   editorReplay: 'Tab',
   editorSeekBackward: 'ArrowLeft',
   editorSeekForward: 'ArrowRight',
@@ -129,12 +128,17 @@ export function formatShortcut(binding: string) {
 export function normalizeShortcuts(value: unknown): ShortcutMap {
   const shortcuts = { ...DEFAULT_SHORTCUTS }
   if (!value || typeof value !== 'object') return shortcuts
-  const input = value as Partial<Record<ShortcutAction, unknown>>
+  const input = value as Record<string, unknown>
   for (const action of ACTIONS) {
     const binding = input[action]
     if (typeof binding !== 'string') continue
     const normalized = normalizeShortcut(binding)
     if (normalized) shortcuts[action] = normalized
+  }
+  // 旧版校对页有两个播放键，保留原非输入状态播放键的用户自定义值
+  if (typeof input.editorPlayPauseIdle === 'string') {
+    const legacyIdle = normalizeShortcut(input.editorPlayPauseIdle)
+    if (legacyIdle) shortcuts.editorPlayPause = legacyIdle
   }
   return shortcuts
 }

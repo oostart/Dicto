@@ -10,7 +10,7 @@ import { formatShortcut, isModifierOnlyShortcut, matchesShortcut } from '../util
 const MIN_SPAN = 0.1
 const ROW1_MIN = 300
 const ROW1_MAX = 420
-const EDITOR_ACTIONS = ['editorPlayPause', 'editorPlayPauseIdle', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine'] as const
+const EDITOR_ACTIONS = ['editorPlayPause', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine'] as const
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
@@ -58,11 +58,11 @@ export default function SubtitleEditor() {
     }
   }, [localSegments, activeId])
 
-  // 输入时仅启用全局播放键，其余快捷键只在非输入状态下生效
+  // 校对页快捷键只在非输入状态下生效，避免编辑字幕时误触播放
   useEffect(() => {
     const shortcuts = settings.shortcuts
     const runShortcut = (action: ShortcutAction) => {
-      if (action === 'editorPlayPause' || action === 'editorPlayPauseIdle') timelineRef.current?.toggle()
+      if (action === 'editorPlayPause') timelineRef.current?.toggle()
       else if (action === 'editorReplay') {
         const segment = activeSegmentRef.current
         if (segment) timelineRef.current?.playSpan(segment.start_time, segment.end_time)
@@ -83,14 +83,15 @@ export default function SubtitleEditor() {
       }
       const target = event.target as HTMLElement | null
       const typing = Boolean(target?.closest('input, textarea, [contenteditable="true"]'))
-      const action = EDITOR_ACTIONS.find((item) => (!typing || item === 'editorPlayPause') && matchesShortcut(event, shortcuts[item]))
+      if (typing) return
+      const action = EDITOR_ACTIONS.find((item) => matchesShortcut(event, shortcuts[item]))
       if (!action) return
       event.preventDefault()
       if (isModifierOnlyShortcut(shortcuts[action])) {
         if (!event.repeat) pendingModifierRef.current = { action, code: event.code, used: false }
         return
       }
-      if ((action === 'editorPlayPause' || action === 'editorPlayPauseIdle') && event.repeat) return
+      if (action === 'editorPlayPause' && event.repeat) return
       runShortcut(action)
     }
     const onKeyUp = (event: KeyboardEvent) => {
@@ -297,7 +298,6 @@ export default function SubtitleEditor() {
               <p className="text-[10px] font-semibold text-muted">{t('editor.shortcuts')}</p>
               <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
                 <li>{t('editor.shortcutPlayPause', { keys: formatShortcut(settings.shortcuts.editorPlayPause) })}</li>
-                <li>{t('editor.shortcutPlayPauseIdle', { keys: formatShortcut(settings.shortcuts.editorPlayPauseIdle) })}</li>
                 <li>{t('editor.shortcutReplay', { keys: formatShortcut(settings.shortcuts.editorReplay) })}</li>
                 <li>{t('editor.shortcutSeek', { backward: formatShortcut(settings.shortcuts.editorSeekBackward), forward: formatShortcut(settings.shortcuts.editorSeekForward) })}</li>
                 <li>{t('editor.shortcutSeekFine', { backward: formatShortcut(settings.shortcuts.editorSeekBackwardFine), forward: formatShortcut(settings.shortcuts.editorSeekForwardFine) })}</li>

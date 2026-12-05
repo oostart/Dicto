@@ -40,7 +40,6 @@ export type ShortcutAction =
   | 'practiceFinish'
   | 'practiceExit'
   | 'editorPlayPause'
-  | 'editorPlayPauseIdle'
   | 'editorReplay'
   | 'editorSeekBackward'
   | 'editorSeekForward'

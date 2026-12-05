@@ -33,7 +33,6 @@ const SHORTCUT_GROUPS = [
     title: 'settings.shortcutsEditor',
     items: [
       ['editorPlayPause', 'settings.shortcutEditorPlayPause'],
-      ['editorPlayPauseIdle', 'settings.shortcutEditorPlayPauseIdle'],
       ['editorReplay', 'settings.shortcutEditorReplay'],
       ['editorSeekBackward', 'settings.shortcutEditorSeekBackward'],
       ['editorSeekForward', 'settings.shortcutEditorSeekForward'],

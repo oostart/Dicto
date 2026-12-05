@@ -115,7 +115,7 @@ export default function TimelineVideoPane({
             onClick={(event) => { event.currentTarget.blur(); onToggle() }}
             disabled={!ready}
             className="mx-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition hover:bg-accent disabled:opacity-40"
-            title={t('player.playPause', { keys: `${formatShortcut(shortcuts.editorPlayPause)} / ${formatShortcut(shortcuts.editorPlayPauseIdle)}` })}
+            title={t('player.playPause', { keys: formatShortcut(shortcuts.editorPlayPause) })}
           >
             {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
           </button>

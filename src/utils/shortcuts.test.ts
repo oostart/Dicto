@@ -21,13 +21,19 @@ function key(code: string, modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'a
 }
 
 describe('shortcuts', () => {
-  it('keeps Ctrl+Space as the default playback shortcut and fills old settings', () => {
+  it('keeps practice Ctrl+Space, defaults editor playback to Space and fills old settings', () => {
     expect(DEFAULT_SHORTCUTS.practicePlayPause).toBe('Ctrl+Space')
-    expect(DEFAULT_SHORTCUTS.editorPlayPause).toBe('Ctrl+Space')
+    expect(DEFAULT_SHORTCUTS.editorPlayPause).toBe('Space')
     expect(normalizeShortcuts({ practicePlayPause: 'AltLeft' })).toEqual({
       ...DEFAULT_SHORTCUTS,
       practicePlayPause: 'AltLeft',
     })
+  })
+
+  it('migrates the legacy idle playback binding and drops its old field', () => {
+    const migrated = normalizeShortcuts({ editorPlayPause: 'Ctrl+Space', editorPlayPauseIdle: 'Alt+KeyP' })
+    expect(migrated.editorPlayPause).toBe('Alt+KeyP')
+    expect('editorPlayPauseIdle' in migrated).toBe(false)
   })
 
   it('records and formats letters, Space, arrows and combinations', () => {
