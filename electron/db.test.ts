@@ -91,6 +91,8 @@ describe('练习进度持久化', () => {
     completePracticeSegment('project-1', segmentIds[2], null)
 
     resetPracticeProgress('project-1', segmentIds[0])
+    completePracticeSegment('project-1', segmentIds[0], segmentIds[1])
+    resetPracticeProgress('project-1', segmentIds[0])
 
     expect(getPracticeProgress('project-1')).toEqual({
       currentSegmentId: segmentIds[0],
@@ -98,6 +100,7 @@ describe('练习进度持久化', () => {
       completedRounds: 1,
       roundCompleted: false,
     })
+    expect(listProjects()[0]).toMatchObject({ practice_completed_count: 0, practice_rounds: 1 })
   })
 
   it('删除材料时级联删除位置和逐句完成记录', () => {

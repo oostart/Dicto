@@ -238,9 +238,10 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
     if (index >= 0) browseTo(index)
   }, [ordered, browseTo])
 
-  const reset = async () => {
+  const reset = async (): Promise<boolean> => {
     const segment = ordered[0]
-    if (!project || !segment) return
+    playerRef.current?.pause()
+    if (!project || !segment) return false
     clearAdvanceTimer()
     try {
       await window.api.resetPracticeProgress(project.id, segment.id)
@@ -256,9 +257,12 @@ export function useDictationSession({ project, ordered, region, setRegion, setti
       savedRef.current = false
       startedAtRef.current = Date.now()
       setRegion({ start: segment.start_time, end: segment.end_time })
+      playerRef.current?.playRange(segment.start_time, segment.end_time, false)
       setTimeout(() => inputRef.current?.focus(), 50)
+      return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('practice.saveFailed'))
+      return false
     }
   }
 

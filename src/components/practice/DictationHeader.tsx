@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import type { Segment } from '../../types'
 import { useT } from '../../i18n/useT'
 import { formatTime } from '../../utils/format'
@@ -16,7 +16,9 @@ interface Props {
   completionPercent: number
   canPrev: boolean
   canNext: boolean
+  resetDisabled: boolean
   onExit: () => void
+  onReset: () => void
   onPrev: () => void
   onNext: () => void
 }
@@ -33,7 +35,9 @@ export default function DictationHeader({
   completionPercent,
   canPrev,
   canNext,
+  resetDisabled,
   onExit,
+  onReset,
   onPrev,
   onNext,
 }: Props) {
@@ -56,6 +60,7 @@ export default function DictationHeader({
           <Stat label={t('practice.completion')} value={`${completionPercent}%`} />
           <Stat label={t('practice.elapsed')} value={formatTime(elapsed)} />
         </div>
+        <button type="button" disabled={resetDisabled} onClick={(event) => { event.currentTarget.blur(); onReset() }} className="glass-btn h-8 w-8" title={t('practice.resetProgress')} aria-label={t('practice.resetProgress')}><RotateCcw size={16} /></button>
         <div className="glass-bar flex items-center overflow-hidden">
           <button type="button" disabled={!canPrev} onClick={(event) => { event.currentTarget.blur(); onPrev() }} className="glass-btn h-8 w-8" title={t('practice.prevSegment')}><ChevronLeft size={16} /></button>
           <span className="h-4 w-px bg-white/15" />

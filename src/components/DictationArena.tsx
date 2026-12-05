@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Headphones, Loader2, RotateCcw, Target } from
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
 import WaveformPlayer, { type WaveformPlayerHandle } from './WaveformPlayer'
+import Modal from './Modal'
 import type { ShortcutAction } from '../types'
 import { isModifierOnlyShortcut, matchesShortcut } from '../utils/shortcuts'
 import DictationHeader from './practice/DictationHeader'
@@ -19,9 +20,29 @@ export default function DictationArena() {
   const pendingModifierRef = useRef<{ action: ShortcutAction; code: string; used: boolean } | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
 
   const ordered = useMemo(() => [...segments].sort((a, b) => a.seq_index - b.seq_index), [segments])
   const session = useDictationSession({ project, ordered, region, setRegion, settings, playerRef, inputRef })
+
+  const openResetConfirm = useCallback(() => {
+    playerRef.current?.pause()
+    inputRef.current?.blur()
+    pendingModifierRef.current = null
+    setResetConfirmOpen(true)
+  }, [])
+
+  const closeResetConfirm = useCallback(() => {
+    if (!resetting) setResetConfirmOpen(false)
+  }, [resetting])
+
+  const confirmReset = async () => {
+    setResetting(true)
+    const succeeded = await session.reset()
+    if (succeeded) setResetConfirmOpen(false)
+    setResetting(false)
+  }
 
   const exitPractice = useCallback(async () => {
     await session.savePosition()
@@ -48,6 +69,13 @@ export default function DictationArena() {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement | null)?.closest?.('[data-shortcut-recorder]')) return
+      if (resetConfirmOpen) {
+        if (event.key === 'Escape' && !resetting) {
+          event.preventDefault()
+          setResetConfirmOpen(false)
+        }
+        return
+      }
       const pending = pendingModifierRef.current
       if (pending) {
         if (pending.code === event.code) {
@@ -67,6 +95,10 @@ export default function DictationArena() {
       runShortcut(action)
     }
     const onKeyUp = (event: KeyboardEvent) => {
+      if (resetConfirmOpen) {
+        pendingModifierRef.current = null
+        return
+      }
       const pending = pendingModifierRef.current
       if (!pending || pending.code !== event.code) return
       pendingModifierRef.current = null
@@ -83,7 +115,7 @@ export default function DictationArena() {
       window.removeEventListener('blur', clearPending)
       clearPending()
     }
-  }, [settings.shortcuts, session.finishEarly, session.showHint, exitPractice])
+  }, [settings.shortcuts, session.finishEarly, session.showHint, exitPractice, resetConfirmOpen, resetting])
 
   if (!project) return null
 
@@ -100,7 +132,9 @@ export default function DictationArena() {
         completionPercent={session.completionPercent}
         canPrev={session.activeIndex > 0}
         canNext={session.activeIndex < ordered.length - 1}
+        resetDisabled={!session.ready || ordered.length === 0 || resetting}
         onExit={exitPractice}
+        onReset={openResetConfirm}
         onPrev={() => session.browseTo(session.activeIndex - 1)}
         onNext={() => session.browseTo(session.activeIndex + 1)}
       />
@@ -168,6 +202,19 @@ export default function DictationArena() {
           <DictationFooter />
         </div>
       </div>
+
+      {resetConfirmOpen && (
+        <Modal title={t('practice.resetConfirmTitle')} description={t('practice.resetConfirmDesc')} onClose={closeResetConfirm} closeDisabled={resetting} width="max-w-md">
+          {session.error && <div className="px-6 py-4 text-sm text-red-600">{session.error}</div>}
+          <footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4">
+            <button type="button" className="btn-secondary" autoFocus disabled={resetting} onClick={closeResetConfirm}>{t('common.cancel')}</button>
+            <button type="button" className="btn-accent" disabled={resetting} onClick={() => void confirmReset()}>
+              {resetting ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+              {resetting ? t('practice.resetting') : t('practice.resetConfirmAction')}
+            </button>
+          </footer>
+        </Modal>
+      )}
     </div>
   )
 }

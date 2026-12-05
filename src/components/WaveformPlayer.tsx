@@ -14,7 +14,7 @@ export interface WaveformPlayerHandle {
   toggle: () => void
   restart: () => void
   seek: (offset: number) => void
-  playRange: (start: number, end: number) => void
+  playRange: (start: number, end: number, play?: boolean) => void
   pause: () => void
 }
 
@@ -215,7 +215,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
     restart,
     seek,
     pause: () => wavesurferRef.current?.pause(),
-    playRange: (start, end) => {
+    playRange: (start, end, play = true) => {
       const wavesurfer = wavesurferRef.current
       if (!wavesurfer || !readyRef.current) return
       // 立即同步区间，避免切换段落后 timeupdate 仍按旧区间判断导致立刻暂停
@@ -223,7 +223,7 @@ const WaveformPlayer = forwardRef<WaveformPlayerHandle, Props>(function Waveform
       wavesurfer.setTime(start)
       setCurrentTime(start)
       scrollToRange(start, end)
-      void wavesurfer.play()
+      if (play) void wavesurfer.play()
     },
   }), [ready])
 
