@@ -8,7 +8,24 @@ import { projectFolderName } from './paths'
 let db: Database.Database
 let dataDir = ''
 
+const MAX_EDITOR_HISTORY = 50
+
+type EditorHistoryEntry =
+  | { kind: 'update'; before: Segment }
+  | { kind: 'split'; before: Segment; insertedId: number }
+  | { kind: 'merge'; before: Segment; removed: Segment }
+
+const editorHistory = new Map<string, EditorHistoryEntry[]>()
+
+function rememberEditorEdit(projectId: string, entry: EditorHistoryEntry) {
+  const history = editorHistory.get(projectId) ?? []
+  history.push(entry)
+  if (history.length > MAX_EDITOR_HISTORY) history.shift()
+  editorHistory.set(projectId, history)
+}
+
 export function initDatabase(dir: string) {
+  editorHistory.clear()
   dataDir = dir
   db = new Database(path.join(dataDir, 'database.sqlite'))
   db.pragma('journal_mode = WAL')
@@ -74,6 +91,7 @@ export function closeDatabase() {
     console.warn('[Dicto] 关闭数据库失败：', error)
   }
   dataDir = ''
+  editorHistory.clear()
 }
 
 // 迁移后校验目标库：完整性检查 + 行数，不通过就回滚
@@ -109,11 +127,6 @@ export function rewriteSourcePaths(oldRoot: string, newRoot: string): number {
     count += 1
   }
   return count
-}
-
-function projectIdOfSegment(segmentId: number): string | null {
-  const row = db.prepare('SELECT project_id FROM segments WHERE id = ?').get(segmentId) as { project_id: string } | undefined
-  return row?.project_id ?? null
 }
 
 // 项目目录里的可读快照：SQLite 仍是主数据源，这里只做镜像，失败不影响主流程
@@ -235,6 +248,7 @@ export function createProject(project: Pick<Project, 'id' | 'title' | 'source_pa
 
 export function deleteProject(id: string) {
   db.prepare('DELETE FROM projects WHERE id = ?').run(id)
+  editorHistory.delete(id)
 }
 
 export function updateSourcePath(id: string, sourcePath: string) {
@@ -260,10 +274,12 @@ export function insertSegments(projectId: string, segments: Array<Pick<Segment, 
 }
 
 export function updateSegment(id: number, text: string) {
+  const before = db.prepare('SELECT * FROM segments WHERE id = ?').get(id) as Segment | undefined
+  if (!before) return
   db.prepare('UPDATE segments SET text = ?, is_edited = 1 WHERE id = ?').run(text, id)
+  rememberEditorEdit(before.project_id, { kind: 'update', before })
   touchProjectBySegment(id)
-  const projectId = projectIdOfSegment(id)
-  if (projectId) writeProjectSnapshot(projectId)
+  writeProjectSnapshot(before.project_id)
 }
 
 export function splitSegment(id: number, cursor?: number) {
@@ -283,12 +299,15 @@ export function splitSegment(id: number, cursor?: number) {
   const ratio = left.length / (left.length + right.length)
   const middle = segment.start_time + (segment.end_time - segment.start_time) * ratio
 
+  let insertedId = 0
   db.transaction(() => {
     db.prepare('UPDATE segments SET seq_index = seq_index + 1 WHERE project_id = ? AND seq_index > ?').run(segment.project_id, segment.seq_index)
     db.prepare('UPDATE segments SET text = ?, end_time = ?, is_edited = 1 WHERE id = ?').run(left, middle, id)
-    db.prepare('INSERT INTO segments (project_id, seq_index, start_time, end_time, text, is_edited) VALUES (?, ?, ?, ?, ?, 1)').run(segment.project_id, segment.seq_index + 1, middle, segment.end_time, right)
+    const inserted = db.prepare('INSERT INTO segments (project_id, seq_index, start_time, end_time, text, is_edited) VALUES (?, ?, ?, ?, ?, 1)').run(segment.project_id, segment.seq_index + 1, middle, segment.end_time, right)
+    insertedId = Number(inserted.lastInsertRowid)
     touchProject(segment.project_id)
   })()
+  rememberEditorEdit(segment.project_id, { kind: 'split', before: segment, insertedId })
   writeProjectSnapshot(segment.project_id)
 }
 
@@ -303,15 +322,51 @@ export function mergeSegment(id: number) {
     db.prepare('UPDATE segments SET seq_index = seq_index - 1 WHERE project_id = ? AND seq_index > ?').run(segment.project_id, next.seq_index)
     touchProject(segment.project_id)
   })()
+  rememberEditorEdit(segment.project_id, { kind: 'merge', before: segment, removed: next })
   writeProjectSnapshot(segment.project_id)
 }
 
 export function updateSegmentTimes(id: number, start: number, end: number) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
+  const before = db.prepare('SELECT * FROM segments WHERE id = ?').get(id) as Segment | undefined
+  if (!before) return
   db.prepare('UPDATE segments SET start_time = ?, end_time = ?, is_edited = 1 WHERE id = ?').run(start, end, id)
+  rememberEditorEdit(before.project_id, { kind: 'update', before })
   touchProjectBySegment(id)
-  const projectId = projectIdOfSegment(id)
-  if (projectId) writeProjectSnapshot(projectId)
+  writeProjectSnapshot(before.project_id)
+}
+
+export function undoLastEdit(projectId: string): number | null {
+  const history = editorHistory.get(projectId)
+  const entry = history?.at(-1)
+  if (!history || !entry) return null
+
+  db.transaction(() => {
+    if (entry.kind === 'update') {
+      const { before } = entry
+      db.prepare('UPDATE segments SET text = ?, start_time = ?, end_time = ?, is_edited = ? WHERE id = ?')
+        .run(before.text, before.start_time, before.end_time, before.is_edited, before.id)
+    } else if (entry.kind === 'split') {
+      const { before, insertedId } = entry
+      db.prepare('DELETE FROM segments WHERE id = ? AND project_id = ?').run(insertedId, projectId)
+      db.prepare('UPDATE segments SET text = ?, start_time = ?, end_time = ?, is_edited = ? WHERE id = ?')
+        .run(before.text, before.start_time, before.end_time, before.is_edited, before.id)
+      db.prepare('UPDATE segments SET seq_index = seq_index - 1 WHERE project_id = ? AND seq_index > ?').run(projectId, before.seq_index)
+    } else {
+      const { before, removed } = entry
+      db.prepare('UPDATE segments SET seq_index = seq_index + 1 WHERE project_id = ? AND seq_index > ?').run(projectId, before.seq_index)
+      db.prepare('INSERT INTO segments (id, project_id, seq_index, start_time, end_time, text, is_edited) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(removed.id, removed.project_id, removed.seq_index, removed.start_time, removed.end_time, removed.text, removed.is_edited)
+      db.prepare('UPDATE segments SET text = ?, start_time = ?, end_time = ?, is_edited = ? WHERE id = ?')
+        .run(before.text, before.start_time, before.end_time, before.is_edited, before.id)
+    }
+    touchProject(projectId)
+  })()
+
+  history.pop()
+  if (!history.length) editorHistory.delete(projectId)
+  writeProjectSnapshot(projectId)
+  return entry.before.id
 }
 
 export function getPracticeProgress(projectId: string): PracticeProgress {

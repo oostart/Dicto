@@ -10,12 +10,13 @@ import { formatShortcut, isModifierOnlyShortcut, matchesShortcut } from '../util
 const MIN_SPAN = 0.1
 const ROW1_MIN = 300
 const ROW1_MAX = 420
-const EDITOR_ACTIONS = ['editorPlayPause', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine'] as const
+const EDITOR_ACTIONS = ['editorPlayPause', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine', 'editorUndo'] as const
 
 export default function SubtitleEditor() {
   const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
   const t = useT()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
+  const undoLastRef = useRef<() => Promise<void>>(async () => {})
   const pendingModifierRef = useRef<{ action: ShortcutAction; code: string; used: boolean } | null>(null)
   // 键盘 Tab 重播时需要读取当前选中句，避免把监听器绑到会频繁变化的状态上
   const activeSegmentRef = useRef<Segment | null>(null)
@@ -58,7 +59,7 @@ export default function SubtitleEditor() {
     }
   }, [localSegments, activeId])
 
-  // 校对页快捷键只在非输入状态下生效，避免编辑字幕时误触播放
+  // 播放等快捷键只在非输入状态下生效；撤回在文本框内外统一走应用历史
   useEffect(() => {
     const shortcuts = settings.shortcuts
     const runShortcut = (action: ShortcutAction) => {
@@ -70,6 +71,7 @@ export default function SubtitleEditor() {
       else if (action === 'editorSeekForward') timelineRef.current?.seekBy(1)
       else if (action === 'editorSeekBackwardFine') timelineRef.current?.seekBy(-0.1)
       else if (action === 'editorSeekForwardFine') timelineRef.current?.seekBy(0.1)
+      else if (action === 'editorUndo') void undoLastRef.current()
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement | null)?.closest?.('[data-shortcut-recorder]')) return
@@ -83,15 +85,14 @@ export default function SubtitleEditor() {
       }
       const target = event.target as HTMLElement | null
       const typing = Boolean(target?.closest('input, textarea, [contenteditable="true"]'))
-      if (typing) return
       const action = EDITOR_ACTIONS.find((item) => matchesShortcut(event, shortcuts[item]))
-      if (!action) return
+      if (!action || (typing && action !== 'editorUndo')) return
       event.preventDefault()
       if (isModifierOnlyShortcut(shortcuts[action])) {
         if (!event.repeat) pendingModifierRef.current = { action, code: event.code, used: false }
         return
       }
-      if (action === 'editorPlayPause' && event.repeat) return
+      if ((action === 'editorPlayPause' || action === 'editorUndo') && event.repeat) return
       runShortcut(action)
     }
     const onKeyUp = (event: KeyboardEvent) => {
@@ -257,6 +258,27 @@ export default function SubtitleEditor() {
     }
   }
 
+  const undoLast = async () => {
+    if (!project || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const restoredId = await window.api.undoLastEdit(project.id)
+      if (restoredId === null) return
+      await refreshSegments()
+      const restored = useAppStore.getState().segments.find((segment) => segment.id === restoredId)
+      if (restored) {
+        setActiveId(restored.id)
+        setRegion({ start: restored.start_time, end: restored.end_time })
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('editor.undoFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  undoLastRef.current = undoLast
+
   const startPractice = async () => {
     if (!project) return
     const target = region && region.end > region.start
@@ -301,6 +323,7 @@ export default function SubtitleEditor() {
                 <li>{t('editor.shortcutReplay', { keys: formatShortcut(settings.shortcuts.editorReplay) })}</li>
                 <li>{t('editor.shortcutSeek', { backward: formatShortcut(settings.shortcuts.editorSeekBackward), forward: formatShortcut(settings.shortcuts.editorSeekForward) })}</li>
                 <li>{t('editor.shortcutSeekFine', { backward: formatShortcut(settings.shortcuts.editorSeekBackwardFine), forward: formatShortcut(settings.shortcuts.editorSeekForwardFine) })}</li>
+                <li>{t('editor.shortcutUndo', { keys: formatShortcut(settings.shortcuts.editorUndo) })}</li>
                 <li>{t('editor.shortcutShiftDrag')}</li>
                 <li>{t('editor.shortcutCtrlWheel')}</li>
                 <li>{t('editor.shortcutDoubleClick')}</li>

@@ -14,6 +14,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   editorSeekForward: 'ArrowRight',
   editorSeekBackwardFine: 'Shift+ArrowLeft',
   editorSeekForwardFine: 'Shift+ArrowRight',
+  editorUndo: 'Ctrl+Z',
 }
 
 const ACTIONS = Object.keys(DEFAULT_SHORTCUTS) as ShortcutAction[]

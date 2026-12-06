@@ -24,6 +24,7 @@ describe('shortcuts', () => {
   it('keeps practice Ctrl+Space, defaults editor playback to Space and fills old settings', () => {
     expect(DEFAULT_SHORTCUTS.practicePlayPause).toBe('Ctrl+Space')
     expect(DEFAULT_SHORTCUTS.editorPlayPause).toBe('Space')
+    expect(DEFAULT_SHORTCUTS.editorUndo).toBe('Ctrl+Z')
     expect(normalizeShortcuts({ practicePlayPause: 'AltLeft' })).toEqual({
       ...DEFAULT_SHORTCUTS,
       practicePlayPause: 'AltLeft',
@@ -40,6 +41,7 @@ describe('shortcuts', () => {
     expect(shortcutFromEvent(key('KeyH', { altKey: true }))).toBe('Alt+KeyH')
     expect(shortcutFromEvent(key('Space', { ctrlKey: true }))).toBe('Ctrl+Space')
     expect(shortcutFromEvent(key('ArrowLeft', { shiftKey: true }))).toBe('Shift+ArrowLeft')
+    expect(matchesShortcut(key('KeyZ', { ctrlKey: true }), DEFAULT_SHORTCUTS.editorUndo)).toBe(true)
     expect(formatShortcut('Alt+H')).toBe('Alt + H')
     expect(formatShortcut('Shift+ArrowLeft')).toBe('Shift + ←')
   })
@@ -63,5 +65,7 @@ describe('shortcuts', () => {
     expect(hasShortcutConflict({ ...DEFAULT_SHORTCUTS, practiceHint: 'Ctrl+Space' }, 'practice')).toBe(true)
     expect(hasShortcutConflict(DEFAULT_SHORTCUTS, 'practice')).toBe(false)
     expect(hasShortcutConflict({ ...DEFAULT_SHORTCUTS, editorPlayPause: 'Ctrl+Space' }, 'practice')).toBe(false)
+    expect(hasShortcutConflict({ ...DEFAULT_SHORTCUTS, editorPlayPause: 'Ctrl+Z' }, 'editor')).toBe(true)
+    expect(hasShortcutConflict(DEFAULT_SHORTCUTS, 'editor')).toBe(false)
   })
 })

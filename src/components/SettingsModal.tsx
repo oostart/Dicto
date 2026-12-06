@@ -38,6 +38,7 @@ const SHORTCUT_GROUPS = [
       ['editorSeekForward', 'settings.shortcutEditorSeekForward'],
       ['editorSeekBackwardFine', 'settings.shortcutEditorSeekBackwardFine'],
       ['editorSeekForwardFine', 'settings.shortcutEditorSeekForwardFine'],
+      ['editorUndo', 'settings.shortcutEditorUndo'],
     ],
   },
 ] as const

@@ -13,8 +13,13 @@ import {
   insertSegments,
   listProjects,
   listSegments,
+  mergeSegment,
   resetPracticeProgress,
   savePracticePosition,
+  splitSegment,
+  undoLastEdit,
+  updateSegment,
+  updateSegmentTimes,
 } from './db'
 
 let dataDir = ''
@@ -115,5 +120,66 @@ describe('练习进度持久化', () => {
     } finally {
       probe.close()
     }
+  })
+})
+
+describe('校对操作撤回', () => {
+  it('空历史不修改字幕', () => {
+    const before = listSegments('project-1')
+
+    expect(undoLastEdit('project-1')).toBeNull()
+    expect(listSegments('project-1')).toEqual(before)
+  })
+
+  it('按后进先出顺序撤回时间和文本，并恢复原始编辑标记', () => {
+    const before = listSegments('project-1')
+    const id = segmentIds[0]
+
+    updateSegment(id, 'Edited sentence.')
+    updateSegmentTimes(id, 0.25, 1.75)
+
+    expect(undoLastEdit('project-1')).toBe(id)
+    expect(listSegments('project-1')[0]).toEqual({ ...before[0], text: 'Edited sentence.', is_edited: 1 })
+    expect(undoLastEdit('project-1')).toBe(id)
+    expect(listSegments('project-1')).toEqual(before)
+    expect(undoLastEdit('project-1')).toBeNull()
+  })
+
+  it('撤回拆分后恢复原句并还原后续序号', () => {
+    const before = listSegments('project-1')
+
+    splitSegment(segmentIds[0], 5)
+    expect(listSegments('project-1')).toHaveLength(4)
+
+    expect(undoLastEdit('project-1')).toBe(segmentIds[0])
+    expect(listSegments('project-1')).toEqual(before)
+  })
+
+  it('撤回合并后按原 ID 恢复被删除句', () => {
+    const before = listSegments('project-1')
+
+    mergeSegment(segmentIds[0])
+    expect(listSegments('project-1')).toHaveLength(2)
+
+    expect(undoLastEdit('project-1')).toBe(segmentIds[0])
+    expect(listSegments('project-1')).toEqual(before)
+  })
+
+  it('支持拆分、文本和合并的跨类型连续撤回', () => {
+    const initial = listSegments('project-1')
+
+    splitSegment(segmentIds[0], 5)
+    const afterSplit = listSegments('project-1')
+    const insertedId = afterSplit[1].id
+    updateSegment(insertedId, 'Changed sentence.')
+    const afterText = listSegments('project-1')
+    mergeSegment(segmentIds[0])
+
+    expect(undoLastEdit('project-1')).toBe(segmentIds[0])
+    expect(listSegments('project-1')).toEqual(afterText)
+    expect(undoLastEdit('project-1')).toBe(insertedId)
+    expect(listSegments('project-1')).toEqual(afterSplit)
+    expect(undoLastEdit('project-1')).toBe(segmentIds[0])
+    expect(listSegments('project-1')).toEqual(initial)
   })
 })

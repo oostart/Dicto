@@ -21,6 +21,7 @@ const api = {
   splitSegment: (id: number, cursor?: number) => ipcRenderer.invoke('segments:split', id, cursor),
   mergeSegment: (id: number) => ipcRenderer.invoke('segments:merge', id),
   updateSegmentTimes: (id: number, start: number, end: number) => ipcRenderer.invoke('segments:update-times', id, start, end),
+  undoLastEdit: (projectId: string) => ipcRenderer.invoke('segments:undo', projectId),
   recordPractice: (projectId: string, result: PracticeResult) => ipcRenderer.invoke('practice:record', projectId, result),
   getPracticeProgress: (projectId: string) => ipcRenderer.invoke('practice:get-progress', projectId),
   savePracticePosition: (projectId: string, segmentId: number) => ipcRenderer.invoke('practice:save-position', projectId, segmentId),

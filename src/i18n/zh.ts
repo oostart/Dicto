@@ -135,6 +135,7 @@ export const zh: Record<keyof typeof en, string> = {
   'settings.shortcutEditorSeekForward': '快进 1 秒',
   'settings.shortcutEditorSeekBackwardFine': '快退 0.1 秒',
   'settings.shortcutEditorSeekForwardFine': '快进 0.1 秒',
+  'settings.shortcutEditorUndo': '撤回上一步',
   'settings.strictCase': '区分大小写',
   'settings.strictCaseDesc': '打开后，Hello 和 hello 会被算作拼写不同。',
   'settings.dataDir': '数据保存位置',
@@ -183,6 +184,7 @@ export const zh: Record<keyof typeof en, string> = {
   'editor.shortcutReplay': '{keys} 重播当前句',
   'editor.shortcutSeek': '{backward} / {forward} 前后 1 秒',
   'editor.shortcutSeekFine': '{backward} / {forward} 前后 0.1 秒',
+  'editor.shortcutUndo': '{keys} 撤回上一步',
   'editor.shortcutShiftDrag': 'Shift + 拖动标尺 框选练习区间',
   'editor.shortcutCtrlWheel': 'Ctrl + 滚轮 缩放时间轴',
   'editor.shortcutDoubleClick': '双击字幕块 试听此句',
@@ -206,6 +208,7 @@ export const zh: Record<keyof typeof en, string> = {
   'editor.textSaveFailed': '字幕文本保存失败',
   'editor.splitFailed': '拆分句子失败',
   'editor.mergeFailed': '合并句子失败',
+  'editor.undoFailed': '撤回失败',
 
   // 时间轴
   'timeline.videoFallback': '视频无法解码，已自动使用抽离后的音频继续校对',

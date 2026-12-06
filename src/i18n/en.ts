@@ -133,6 +133,7 @@ export const en = {
   'settings.shortcutEditorSeekForward': 'Forward 1 second',
   'settings.shortcutEditorSeekBackwardFine': 'Back 0.1 seconds',
   'settings.shortcutEditorSeekForwardFine': 'Forward 0.1 seconds',
+  'settings.shortcutEditorUndo': 'Undo last edit',
   'settings.strictCase': 'Match letter case',
   'settings.strictCaseDesc': 'When on, “Hello” and “hello” count as different spellings.',
   'settings.dataDir': 'Data location',
@@ -181,6 +182,7 @@ export const en = {
   'editor.shortcutReplay': '{keys} — replay current segment',
   'editor.shortcutSeek': '{backward} / {forward} — ±1s',
   'editor.shortcutSeekFine': '{backward} / {forward} — ±0.1s',
+  'editor.shortcutUndo': '{keys} — undo last edit',
   'editor.shortcutShiftDrag': 'Shift + drag the ruler — select practice range',
   'editor.shortcutCtrlWheel': 'Ctrl + wheel — zoom the timeline',
   'editor.shortcutDoubleClick': 'Double-click a subtitle — preview it',
@@ -204,6 +206,7 @@ export const en = {
   'editor.textSaveFailed': 'Failed to save subtitle text',
   'editor.splitFailed': 'Failed to split the segment',
   'editor.mergeFailed': 'Failed to merge the segment',
+  'editor.undoFailed': 'Failed to undo the last edit',
 
   // 时间轴
   'timeline.videoFallback': 'This video cannot be decoded — continuing with the extracted audio',

@@ -22,6 +22,7 @@ import {
   savePracticePosition,
   saveRegion,
   splitSegment,
+  undoLastEdit,
   updateSegment,
   updateSegmentTimes,
   updateSourcePath,
@@ -226,6 +227,7 @@ function registerIpcHandlers() {
   ipcMain.handle('segments:split', (_event, id: number, cursor?: number) => splitSegment(id, cursor))
   ipcMain.handle('segments:merge', (_event, id: number) => mergeSegment(id))
   ipcMain.handle('segments:update-times', (_event, id: number, start: number, end: number) => updateSegmentTimes(id, start, end))
+  ipcMain.handle('segments:undo', (_event, projectId: string) => undoLastEdit(projectId))
   ipcMain.handle('practice:record', (_event, projectId: string, result: PracticeResult) => recordPractice(projectId, result))
   ipcMain.handle('practice:get-progress', (_event, projectId: string) => getPracticeProgress(projectId))
   ipcMain.handle('practice:save-position', (_event, projectId: string, segmentId: number) => savePracticePosition(projectId, segmentId))

@@ -45,6 +45,7 @@ export type ShortcutAction =
   | 'editorSeekForward'
   | 'editorSeekBackwardFine'
   | 'editorSeekForwardFine'
+  | 'editorUndo'
 
 export type ShortcutMap = Record<ShortcutAction, string>
 
@@ -182,6 +183,7 @@ export interface DesktopApi {
   splitSegment: (id: number, cursor?: number) => Promise<void>
   mergeSegment: (id: number) => Promise<void>
   updateSegmentTimes: (id: number, start: number, end: number) => Promise<void>
+  undoLastEdit: (projectId: string) => Promise<number | null>
   recordPractice: (projectId: string, result: PracticeResult) => Promise<void>
   getPracticeProgress: (projectId: string) => Promise<PracticeProgress>
   savePracticePosition: (projectId: string, segmentId: number) => Promise<void>
