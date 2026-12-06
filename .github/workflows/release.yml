@@ -29,7 +29,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          # 固定 2022 而不是 windows-latest：后者已迁移到 Visual Studio 2026，
+          # 而 @electron/rebuild 内置的 node-gyp 只识别到 VS 2022，
+          # 否则编译 better-sqlite3 会报 "Could not find any Visual Studio installation to use"
+          - os: windows-2022
             platform: windows-x64
             artifact: dicto-windows-x64
           - os: macos-latest # Apple Silicon（arm64）标准运行器

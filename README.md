@@ -57,6 +57,7 @@ Dicto/
 │  └─ utils/          # 文本比对、波形、格式化
 ├─ python/            # 本地 faster-whisper HTTP 服务源码与依赖清单
 ├─ scripts/           # 跨平台本地识别运行时与模型准备脚本
+├─ .github/workflows/ # GitHub Actions 发布工作流
 ├─ build/             # 应用图标等打包资源
 ├─ data/              # 开发环境本地数据（数据库 / 模型 / 项目，已忽略）
 ├─ dist/local-runtime/# 打包时生成的 Python、依赖与双模型（已忽略）
@@ -116,6 +117,29 @@ npm run dev
 | `npm run rebuild` | 强制重建 better-sqlite3 原生模块 |
 
 打包脚本在 Windows x64 使用 python.org 嵌入式 Python，在 macOS x64/ARM64、Linux x64/ARM64 使用 python-build-standalone，并把依赖与两个模型写入 `dist/local-runtime/`。原生依赖不能跨平台复用，请在对应系统和架构的构建机上分别执行打包。打包机需要联网；无法直连 Hugging Face 时可设置 `HF_ENDPOINT=https://hf-mirror.com`，也可通过 `DICTO_PIP_INDEX` 指定 pip 源。
+
+### 发布流程
+
+推送 `v*` 标签即可由 GitHub Actions 自动构建三平台安装包并创建 Release：
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+工作流位于 [.github/workflows/release.yml](./.github/workflows/release.yml)，分两个阶段：
+
+1. **build**：Windows x64、macOS arm64、Linux x64 三个运行器并行执行 `npm ci` → `npm run typecheck` → `npm run pack`，安装包作为 artifact 上传。
+2. **publish**：等三个平台全部成功后才汇总产物创建 Release；任一平台失败则不发布，避免留下残缺版本。
+
+约定与注意事项：
+
+- 安装包版本号取自标签（`v1.0.1` → `1.0.1`），构建时自动写入 `package.json`，不需要手动改版本。
+- **已推送的标签不要移动**，它代表一次确定的源码快照；需要修复时请打新标签重新发布。
+- Windows 构建固定使用 `windows-2022`：`@electron/rebuild` 内置的 node-gyp 只识别到 Visual Studio 2022，而 `windows-latest` 已迁移到 Visual Studio 2026，会在编译 `better-sqlite3` 时报 `Could not find any Visual Studio installation to use`。升级到 `@electron/rebuild@4`（需要 Node 22）后可解除该限制。
+- 产物未做代码签名：Windows 会出现 SmartScreen 提示，macOS 首次打开需在「系统设置 → 隐私与安全性」中放行。
+- 安装包内置 Python、识别依赖与两个 Whisper 模型，单平台约 700MB 以上，Release 上传较慢属于正常现象。
+- 目前只构建 macOS arm64；需要支持 Intel Mac 时，在矩阵中增加 `macos-15-intel` 运行器并同步准备 x64 运行时。
 
 ### 使用流程
 
@@ -213,6 +237,7 @@ Dicto/
 │  └─ utils/          # Text matching, waveform, formatting
 ├─ python/            # Local faster-whisper HTTP service source and dependency list
 ├─ scripts/           # Cross-platform local runtime and model preparation scripts
+├─ .github/workflows/ # GitHub Actions release workflow
 ├─ build/             # Packaging assets such as the app icon
 ├─ data/              # Local dev data (database / models / projects, ignored)
 ├─ dist/local-runtime/# Generated Python, dependencies and both models (ignored)
@@ -272,6 +297,29 @@ The app prefers the `.venv` inside the project. To use another interpreter, poin
 | `npm run rebuild` | Force a rebuild of the better-sqlite3 native module |
 
 The packaging script uses the python.org embeddable distribution on Windows x64 and python-build-standalone on macOS x64/ARM64 and Linux x64/ARM64, then writes dependencies and both models into `dist/local-runtime/`. Native dependencies are not portable across targets, so package each operating system and architecture on a matching build machine. The build machine needs network access; set `HF_ENDPOINT=https://hf-mirror.com` if Hugging Face is unreachable, or use `DICTO_PIP_INDEX` to choose a pip index.
+
+### Releasing
+
+Push a `v*` tag and GitHub Actions builds the installers for every supported platform and creates a GitHub Release:
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The workflow lives in [.github/workflows/release.yml](./.github/workflows/release.yml) and runs in two stages:
+
+1. **build** — the Windows x64, macOS arm64 and Linux x64 runners run `npm ci` → `npm run typecheck` → `npm run pack` in parallel and upload their installers as artifacts.
+2. **publish** — runs only after every platform succeeds, then creates a single Release from all artifacts, so a half-finished release is never published.
+
+Conventions and caveats:
+
+- The installer version comes from the tag (`v1.0.1` → `1.0.1`) and is written into `package.json` during the build; do not bump it by hand.
+- **Never move an already-pushed tag** — it represents a fixed source snapshot. Ship a fix as a new tag.
+- Windows builds are pinned to `windows-2022`: the node-gyp bundled with `@electron/rebuild` only recognises Visual Studio 2022, while `windows-latest` now ships Visual Studio 2026, where compiling `better-sqlite3` fails with `Could not find any Visual Studio installation to use`. Upgrading to `@electron/rebuild@4` (requires Node 22) removes the pin.
+- Builds are unsigned: Windows shows a SmartScreen warning, and macOS requires allowing the app under System Settings → Privacy & Security on first launch.
+- Installers bundle Python, the recognition dependencies and both Whisper models, so each is over ~700 MB and uploads slowly.
+- Only macOS arm64 is built; add a `macos-15-intel` runner and an x64 runtime if Intel Macs must be supported.
 
 ### Usage
 
