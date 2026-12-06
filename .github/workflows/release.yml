@@ -1,0 +1,122 @@
+name: Release
+
+# 只在推送 v* 标签时发布，例如：git tag v1.2.0 && git push origin v1.2.0
+# 也支持在 Actions 页面手动触发（需要选择一个 v* 标签作为运行引用）
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# softprops/action-gh-release 需要写 Release 和上传资源的权限
+permissions:
+  contents: write
+
+# 同一个标签重复触发时串行执行，避免两次发布互相覆盖资源
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # 第一阶段：在三个真实操作系统上各自打包
+  # 原生模块（better-sqlite3）和本地识别运行时不能跨平台复用，必须在目标平台构建
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      # 某个平台失败时不取消其他平台，方便一次性看到全部问题
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            artifact: dicto-windows-x64
+          - os: macos-latest # Apple Silicon（arm64）标准运行器
+            platform: macos-arm64
+            artifact: dicto-macos-arm64
+          - os: ubuntu-latest
+            platform: linux-x64
+            artifact: dicto-linux-x64
+    env:
+      # 没有签名证书时关闭 mac 自动查找证书，避免构建在签名环节失败
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify tag
+        shell: bash
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            v*) echo "release tag: ${GITHUB_REF_NAME}" ;;
+            *) echo "::error::Release 工作流必须在 v* 标签上运行"; exit 1 ;;
+          esac
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # npm ci 会执行 postinstall（electron-rebuild），
+      # 为当前 Electron 版本重新编译 better-sqlite3；三个运行器都自带编译工具链
+      - name: Install dependencies
+        run: npm ci
+
+      # 安装包版本号来自 package.json，这里用标签名覆盖，保证文件名与 Release 版本一致
+      - name: Sync version from tag
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # pack = 编译 + 准备本地识别运行时（Python、依赖、双模型）+ electron-builder 打包
+      # 产物统一输出到 release/
+      - name: Package app
+        run: npm run pack
+
+      # 各平台产物不同，upload-artifact 会忽略未命中的通配符
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/latest*.yml
+
+  # 第二阶段：汇总所有平台的产物，一次性创建 GitHub Release
+  # 这样只有全部平台成功才发布，也不会出现三个任务并发创建同一个 Release 的竞争问题
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Dicto ${{ github.ref_name }}
+          generate_release_notes: true
+          # 未安装签名证书：用户首次运行时系统会显示未知发布者提示
+          fail_on_unmatched_files: false
+          files: |
+            artifacts/*.exe
+            artifacts/*.blockmap
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.AppImage
+            artifacts/latest*.yml
