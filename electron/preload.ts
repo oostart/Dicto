@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AppSettings, ImportProgress, PackProgress, PracticeResult, RelocateProgress } from '../src/types'
+import type { AppSettings, Attempt, ImportProgress, PackProgress, PracticeResult, RelocateProgress } from '../src/types'
 
 const api = {
   selectMedia: () => ipcRenderer.invoke('dialog:select-media'),
@@ -11,6 +11,10 @@ const api = {
     ipcRenderer.on('import:progress', listener)
     return () => ipcRenderer.removeListener('import:progress', listener)
   },
+  startSample: () => ipcRenderer.invoke('projects:sample'),
+  practiceWeek: () => ipcRenderer.invoke('practice:week'),
+  reviewSegments: (id: string) => ipcRenderer.invoke('practice:review-list', id),
+  completeReview: (id: string, segmentId: number, attempt: Attempt) => ipcRenderer.invoke('practice:review', id, segmentId, attempt),
   listProjects: () => ipcRenderer.invoke('projects:list'),
   getProject: (id: string) => ipcRenderer.invoke('projects:get', id),
   deleteProject: (id: string) => ipcRenderer.invoke('projects:delete', id),
@@ -25,7 +29,7 @@ const api = {
   recordPractice: (projectId: string, result: PracticeResult) => ipcRenderer.invoke('practice:record', projectId, result),
   getPracticeProgress: (projectId: string) => ipcRenderer.invoke('practice:get-progress', projectId),
   savePracticePosition: (projectId: string, segmentId: number) => ipcRenderer.invoke('practice:save-position', projectId, segmentId),
-  completePracticeSegment: (projectId: string, segmentId: number, nextSegmentId: number | null) => ipcRenderer.invoke('practice:complete-segment', projectId, segmentId, nextSegmentId),
+  completePracticeSegment: (projectId: string, segmentId: number, nextSegmentId: number | null, attempt: Attempt) => ipcRenderer.invoke('practice:complete-segment', projectId, segmentId, nextSegmentId, attempt),
   resetPracticeProgress: (projectId: string, firstSegmentId: number) => ipcRenderer.invoke('practice:reset-progress', projectId, firstSegmentId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('settings:save', settings),

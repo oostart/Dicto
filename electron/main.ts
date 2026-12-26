@@ -16,6 +16,9 @@ import {
   listSegments,
   mergeSegment,
   migrateProjectFolders,
+  practiceWeek,
+  recordAttempt,
+  reviewSegments,
   recordPractice,
   resetPracticeProgress,
   rewriteSourcePaths,
@@ -44,7 +47,8 @@ import {
 import { transcribeAudio } from './whisper'
 import { stopLocalWhisper } from './localWhisper'
 import { setMainLocale, tm } from './i18n'
-import type { AppSettings, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
+import { sample } from '../src/sample'
+import type { AppSettings, Attempt, ImportProgress, PackProgress, PracticeResult, Project, RelocatePhase, RelocateProgress } from '../src/types'
 import { DEFAULT_SHORTCUTS, normalizeShortcuts } from '../src/utils/shortcuts'
 
 protocol.registerSchemesAsPrivileged([
@@ -203,6 +207,29 @@ async function relocateDataDir(event: Electron.IpcMainInvokeEvent, target: strin
 function registerIpcHandlers() {
   ipcMain.handle('dialog:select-media', selectMedia)
   ipcMain.handle('dialog:relocate-media', selectMedia)
+  ipcMain.handle('projects:sample', () => {
+    const { id, title, duration, segments } = sample
+    if (getProject(id)) return id
+    const audio_path = path.join(projectFolderRelPath(title, id), 'audio.wav')
+    const file = path.join(dataDir, audio_path)
+    const bundled = isDev
+      ? path.join(__dirname, '../../src/public/two-moons.wav')
+      : path.join(__dirname, '../renderer/two-moons.wav')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.copyFileSync(bundled, file, fs.constants.COPYFILE_EXCL)
+    try {
+      createProject({ id, title, duration, audio_path, source_path: '' })
+      insertSegments(id, segments)
+    } catch (error) {
+      deleteProject(id)
+      fs.unlinkSync(file)
+      throw error
+    }
+    return id
+  })
+  ipcMain.handle('practice:week', practiceWeek)
+  ipcMain.handle('practice:review-list', (_event, id: string) => reviewSegments(id))
+  ipcMain.handle('practice:review', (_event, id: string, segmentId: number, attempt: Attempt) => recordAttempt(id, segmentId, attempt))
   ipcMain.handle('projects:list', () => listProjects().map(decorateProject))
   ipcMain.handle('projects:get', (_event, id: string) => {
     const project = getProject(id)
@@ -231,7 +258,7 @@ function registerIpcHandlers() {
   ipcMain.handle('practice:record', (_event, projectId: string, result: PracticeResult) => recordPractice(projectId, result))
   ipcMain.handle('practice:get-progress', (_event, projectId: string) => getPracticeProgress(projectId))
   ipcMain.handle('practice:save-position', (_event, projectId: string, segmentId: number) => savePracticePosition(projectId, segmentId))
-  ipcMain.handle('practice:complete-segment', (_event, projectId: string, segmentId: number, nextSegmentId: number | null) => completePracticeSegment(projectId, segmentId, nextSegmentId))
+  ipcMain.handle('practice:complete-segment', (_event, projectId: string, segmentId: number, nextSegmentId: number | null, attempt: Attempt) => completePracticeSegment(projectId, segmentId, nextSegmentId, attempt))
   ipcMain.handle('practice:reset-progress', (_event, projectId: string, firstSegmentId: number) => resetPracticeProgress(projectId, firstSegmentId))
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:save', (_event, settings: AppSettings) => {

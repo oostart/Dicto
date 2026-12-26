@@ -185,6 +185,10 @@ export interface DesktopApi {
   importProject: (sourcePath: string, title: string) => Promise<Project | null>
   cancelImport: () => Promise<void>
   onImportProgress: (callback: (progress: ImportProgress) => void) => () => void
+  startSample: () => Promise<string>
+  practiceWeek: () => Promise<PracticeDay[]>
+  reviewSegments: (projectId: string) => Promise<Segment[]>
+  completeReview: (projectId: string, segmentId: number, attempt: Attempt) => Promise<void>
   listProjects: () => Promise<Project[]>
   getProject: (id: string) => Promise<Project | null>
   deleteProject: (id: string) => Promise<void>
