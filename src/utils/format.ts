@@ -8,26 +8,21 @@ export function formatTime(seconds: number, withMillis = false) {
   const base = hours > 0
     ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
     : `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  return withMillis ? `${base}.${Math.floor((seconds % 1) * 10)}` : base
+  return withMillis ? `${base}.${Math.floor(seconds * 10) % 10}` : base
 }
 
 // 精确到 0.01 秒，用于校对页时间轴与检查器
 export function formatTimePrecise(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const secs = seconds % 60
-  const head = hours > 0
-    ? `${hours}:${String(minutes).padStart(2, '0')}`
-    : String(minutes).padStart(2, '0')
-  return `${head}:${String(Math.floor(secs)).padStart(2, '0')}.${String(Math.floor((secs % 1) * 100)).padStart(2, '0')}`
+  const centiseconds = Math.round(seconds * 100)
+  return `${formatTime(Math.floor(centiseconds / 100))}.${String(centiseconds % 100).padStart(2, '0')}`
 }
 
 export function formatRelativeDate(value?: string | null) {
   if (!value) return t('common.notPracticed')
   const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`)
-  const diff = Date.now() - date.getTime()
-  const days = Math.floor(diff / 86_400_000)
+  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  const days = (localDay(new Date()) - localDay(date)) / 86_400_000
   if (days <= 0) return t('common.practicedToday')
   if (days === 1) return t('common.practicedYesterday')
   if (days < 7) return t('common.practicedDaysAgo', { days })
