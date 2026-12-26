@@ -15,7 +15,23 @@
 
 ## 中文
 
-Dicto 是一款本地优先的桌面听力训练工具。把真实的音视频素材拖进来，AI 会自动生成带句级时间轴的字幕；你可以在时间轴上校对句子，再进入全屏听写模式逐词默写，用正确字符数和用时记录每一次进步。字幕与练习数据只保存在这台电脑上。
+Dicto 是一款本地优先的桌面听力训练工具。把真实的音视频素材拖进来，AI 会自动生成带句级时间轴的字幕；你可以在时间轴上校对句子，再进入听写页逐词默写，用正确字符数和用时记录每一次进步。字幕与练习数据只保存在这台电脑上。
+
+![Dicto 材料库](docs/studio.png)
+
+### 先听一个 25 秒的故事
+
+在空材料库中点击「试听示例课」即可开始 **Two Moons**。这节课包含六句英文旁白和逐句时间轴，无需下载模型或配置 API Key。第一次点击会将它加入本地练习库，材料库重新清空时可再次添加。[示例课与插画来源](docs/two-moons.md)
+
+1. 听完一句，连同标点一起写下来。按 `Tab` 重播，也可以打开「单句循环」，让每句间隔约 0.85 秒自动重播。右上角可查看快捷键、隐藏视频或进入全屏。
+2. 卡住时按 `Alt+H` 看首字母，再按一次看完整单词。写完一句后，若有错键或使用过提示，它就会进入「难句回练」。再次完成且没有错键和提示时，该句自动移出。
+3. 按 `Esc` 离开，已完成的句子会保留。回练只更新难句和统计，不移动正常听写的位置，也不增加完成轮数。
+
+![Dicto 逐句听写](docs/practice.png)
+
+[深色听写界面](docs/practice-dark.png) · [字幕校对界面](docs/editor.png)
+
+材料库置顶最近练过的材料。结束听写后，小结会列出正确字符数、用时、速度和待回练句数。WPM 按本次所有句子已正确输入的字符总数计算，每五个字符折算一个词。升级会保留原有进度，难句和七天统计从升级后开始记录。重置本轮保留历史，删除材料会一并删除相关记录。
 
 ### 功能特性
 
@@ -26,10 +42,10 @@ Dicto 是一款本地优先的桌面听力训练工具。把真实的音视频�
   - 本地 `faster-whisper`（离线运行，CPU INT8 推理，音频不出本机；Python、依赖与 base.en / small.en 模型随包内置）
 - **大文件自动切片**：超过接口大小限制的音频会自动切分并并发识别，再按时间偏移合并为完整字幕。
 - **字幕校对**：波形 + 时间轴可视化，拖动句子边界、缩放时间轴、吸附对齐、在光标处拆分或合并下一句、精确到 0.01 秒的时间微调。
-- **听写练习**：确认练习区间后进入全屏听写，逐段播放与默写，提交后显示正确字符、用时与本次记录；可开启严格大小写。
+- **听写练习**：音频模式居中显示英文和当前句波形，视频模式在上方显示画面。听写键音默认关闭，可在设置中开启。
 - **分享包 `.lwpack`**：导出包含原始音视频与已校对字幕的分享包，对方导入后无需重新识别即可直接练习。
 - **本地优先与数据迁移**：使用 SQLite 存储；可在设置中整体迁移数据目录，流程为复制 → 校验 → 切换 → 清理，任一步失败都会回滚并重启。
-- **双语界面**：中文 / English 随时切换；无边框自定义标题栏；可选默认播放倍速。
+- **双语界面**：在「设置 → 通用与外观」切换中文或 English，并选择浅色、深色或跟随系统。
 
 ### 技术栈
 
@@ -144,12 +160,12 @@ git push origin v1.0.1
 ### 使用流程
 
 1. **选择识别引擎**：打开右上角设置，选择 Groq、通义 Qwen 或本地 Whisper，并填写对应 API Key（本地引擎无需密钥）。
-2. **导入音视频**：在项目库点击「导入音视频」或直接拖入文件，命名后开始识别。
-3. **校对字幕**：在时间轴上调整句子边界和文本，按住 `Shift` 拖动标尺框选练习区间。
-4. **开始听写**：确认区间后进入全屏听写，逐段默写并提交，查看正确字符数与用时。
-5. **分享材料**：导出 `.lwpack` 分享包；对方在「导入分享包」中选中即可直接练习。
+2. **导入音视频**：在材料库点击「导入 → 导入音视频」或直接拖入文件，命名后开始识别。
+3. **校对字幕**：按 `Ctrl+F` 或 `⌘F` 搜索字幕，按回车跳到下一处匹配。在时间轴上调整句子边界和文本，按住 `Shift` 拖动标尺框选练习区间。
+4. **开始听写**：从校对页或材料右侧的播放按钮进入听写。按 `Ctrl+Enter` 提前结束并查看本次小结。
+5. **分享材料**：打开材料行末尾的「更多」菜单，导出 `.lwpack` 分享包。对方在「导入 → 导入分享包」中选中即可练习。
 
-常用快捷键：
+校对页默认快捷键
 
 | 快捷键 | 作用 |
 | --- | --- |
@@ -195,7 +211,21 @@ git push origin v1.0.1
 
 ## English
 
-Dicto is a local-first desktop trainer for intensive listening and dictation. Drop in real audio or video material, let AI generate sentence-level timed subtitles, proofread them on a timeline, then enter a full-screen dictation session and type what you hear word by word. Subtitles and practice records stay on your own machine.
+Dicto is a local-first desktop trainer for intensive listening and dictation. Drop in real audio or video material, let AI generate sentence-level timed subtitles, proofread them on a timeline, then open Dictation and type what you hear word by word. Subtitles and practice records stay on your own machine.
+
+### Try a 25-second story
+
+In an empty library, select **Try a sample** to start [Two Moons](docs/two-moons.md). This six-sentence English lesson comes with timed captions and works offline without a model or API key. It joins your library on first use and can be removed and added again.
+
+1. Type what you hear, including punctuation. Press `Tab` to replay or turn on **Loop** for automatic repeats with a short pause. The top right controls show shortcuts, hide video or switch to full screen.
+2. Press `Alt+H` once for an initial and twice for a word. Completing a sentence with a mistake or a hint adds it to **Review**. A clean attempt clears it.
+3. Press `Esc` to leave. Completed sentences are saved. Review keeps your regular position and round count intact.
+
+The library puts your most recent practice first. The session summary includes correct characters, elapsed time, speed and sentences to review. Speed uses all correct characters in the session, with five characters per word. Existing progress is preserved. Review and weekly counts start at upgrade. Resetting a round keeps your history. Deleting a project removes its history.
+
+[Library preview](docs/studio.png) · [Practice preview](docs/practice.png)
+
+[Library](docs/studio.png) · [Dictation](docs/practice.png) · [Dark mode](docs/practice-dark.png) · [Subtitle editor](docs/editor.png)
 
 ### Features
 
@@ -206,7 +236,7 @@ Dicto is a local-first desktop trainer for intensive listening and dictation. Dr
   - Local `faster-whisper` (fully offline, CPU INT8 inference, audio never leaves the machine; Python, dependencies and both models are bundled)
 - **Automatic chunking**: audio larger than an API limit is split, transcribed concurrently and merged back into a single sentence-level timeline.
 - **Subtitle proofreading**: waveform plus timeline, draggable sentence boundaries, zoom, snapping, split at cursor or merge with the next sentence, and time adjustment down to 0.01 s.
-- **Dictation practice**: pick a practice region, go full screen and dictate segment by segment. Results show correct characters, elapsed time and a saved practice record; strict case matching is optional.
+- **Dictation practice**: type above the current waveform, with optional video and full screen. Results show correct characters, elapsed time and a saved practice record; strict case matching is optional.
 - **Share pack `.lwpack`**: export the original media together with proofread subtitles, so others can practice immediately without re-running recognition.
 - **Local-first with relocatable data**: SQLite storage, and a settings option that migrates the whole data directory through copy → verify → switch → clean, rolling back and restarting on any failure.
 - **Bilingual UI**: switch between 中文 and English at any time, plus a frameless custom title bar and a default playback rate.
@@ -324,12 +354,12 @@ Conventions and caveats:
 ### Usage
 
 1. **Pick an engine**: open Settings, choose Groq, Qwen or Local Whisper and enter the matching API key (local requires none).
-2. **Import media**: click “Import media” in the library or drop a file in, name it, and start recognition.
-3. **Proofread**: adjust sentence boundaries and text on the timeline; hold `Shift` and drag the ruler to select a practice region.
-4. **Practice**: confirm the region, switch to full-screen dictation, type each segment and submit to see correct characters and elapsed time.
-5. **Share**: export a `.lwpack` pack; recipients import it and can practice right away.
+2. **Import media**: choose Import → Import media in the library or drop a file in, name it, and start recognition.
+3. **Proofread**: use `Ctrl+F` or `⌘F` to find text and Enter to jump to the next match. Adjust sentence boundaries on the timeline. Hold `Shift` and drag the ruler to select a practice region.
+4. **Practice**: start from the editor or the play button beside a title. Press `Ctrl+Enter` to end early and see the session summary.
+5. **Share**: use the More menu on a library row to export a `.lwpack` file. Recipients can import it and practice right away.
 
-Shortcuts:
+Default editor shortcuts
 
 | Key | Action |
 | --- | --- |
