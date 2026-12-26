@@ -28,7 +28,7 @@ export default function TimelineSubtitleTrack({
 }: Props) {
   const t = useT()
   return (
-    <div className="relative bg-[#fcfdff]" style={{ height }} onPointerDown={onSeekPointerDown}>
+    <div className="relative bg-canvas" style={{ height }} onPointerDown={onSeekPointerDown}>
       {segments.map((segment) => {
         const left = segment.start_time * pxPerSec
         const width = Math.max(2, (segment.end_time - segment.start_time) * pxPerSec)
@@ -36,7 +36,7 @@ export default function TimelineSubtitleTrack({
         return (
           <div
             key={segment.id}
-            className={`group absolute inset-y-1 cursor-grab rounded-md border transition ${active ? 'border-accent bg-[#eef1ff] shadow-sm' : 'border-[#dfe4f7] bg-[#f4f6ff] hover:border-[#b9c4ef]'}`}
+            className={`group absolute inset-y-1 cursor-grab rounded-md border transition ${active ? 'border-accent bg-soft shadow-sm' : 'border-line bg-canvas hover:border-line'}`}
             style={{ left, width, zIndex: active ? 20 : 10 }}
             title={`${segment.text}\n${formatTimePrecise(segment.start_time)} — ${formatTimePrecise(segment.end_time)}`}
             onPointerDown={(event) => onBlockPointerDown(event, segment, 'block-move')}
@@ -47,10 +47,10 @@ export default function TimelineSubtitleTrack({
           >
             <div className="pointer-events-none flex h-full flex-col justify-center gap-0.5 overflow-hidden px-1.5">
               {width >= 60 && (
-                <p className={`truncate text-[11px] leading-4 ${active ? 'font-medium text-[#3345a8]' : 'text-[#55607a]'}`}>{segment.text}</p>
+                <p className={`truncate text-[11px] leading-4 ${active ? 'font-medium text-accent' : 'text-muted'}`}>{segment.text}</p>
               )}
               {width >= 84 && (
-                <p className="truncate font-mono text-[9px] text-[#8d97ad]">{formatTimePrecise(segment.start_time)} → {formatTimePrecise(segment.end_time)}</p>
+                <p className="truncate font-mono text-[9px] text-muted">{formatTimePrecise(segment.start_time)} → {formatTimePrecise(segment.end_time)}</p>
               )}
             </div>
             {segment.is_edited ? <span className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-mint" /> : null}
@@ -59,7 +59,7 @@ export default function TimelineSubtitleTrack({
           </div>
         )
       })}
-      {!segments.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-muted">{t('timeline.noSubtitles')}</div>}
+      {!segments.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted">{t('timeline.noSubtitles')}</div>}
     </div>
   )
 }

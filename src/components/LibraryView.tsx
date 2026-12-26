@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
-import { AudioLines, ChevronRight, Clock3, FilePlus2, FolderOpen, HardDrive, Loader2, PackageOpen, Search, Share2, Trash2, Upload, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownWideNarrow, AudioLines, BookOpenCheck, Clapperboard, Ellipsis, Loader2, PackageOpen, PencilLine, Play, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
-import { useT } from '../i18n/useT'
-import { formatRelativeDate, formatTime } from '../utils/format'
+import { progressOf, recentProject } from '../utils/library'
+import { isVisualSource } from '../utils/playback'
+import { useLocale, useT } from '../i18n/useT'
+import { formatTime } from '../utils/format'
 import Modal from './Modal'
 import ShareExportDialog from './ShareExportDialog'
 import ShareImportDialog from './ShareImportDialog'
@@ -13,7 +15,7 @@ interface Props {
   onDropped: (source: { path: string; title: string }) => void
 }
 
-const accents = ['bg-[#e9edff] text-[#5c6fd0]', 'bg-[#e4f5ee] text-[#37866a]', 'bg-[#fff0e3] text-[#b87942]', 'bg-[#f2e9fa] text-[#8964a6]']
+const filters = ['all', 'review'] as const
 
 export default function LibraryView({ onImport, onDropped }: Props) {
   const { projects, openProject, removeProject, refreshProjects } = useAppStore()
@@ -26,8 +28,38 @@ export default function LibraryView({ onImport, onDropped }: Props) {
   const [exportTarget, setExportTarget] = useState<Project | null>(null)
   const [packPreview, setPackPreview] = useState<PackPreview | null>(null)
   const [packLoading, setPackLoading] = useState(false)
-  const filtered = useMemo(() => projects.filter((project) => project.title.toLowerCase().includes(query.toLowerCase())), [projects, query])
-  const totalSeconds = projects.reduce((sum, project) => sum + project.duration, 0)
+  const locale = useLocale()
+  const [searching, setSearching] = useState(false)
+  const recent = recentProject(projects)
+  const [filter, setFilter] = useState<typeof filters[number]>('all')
+  const [sort, setSort] = useState('recent')
+  const [busy, setBusy] = useState(false)
+  const reviewCount = projects.reduce((sum, p) => sum + (p.review_count ?? 0), 0)
+  const filtered = useMemo(() => {
+    const matches = projects.filter(project => {
+      if (!project.title.toLowerCase().includes(query.trim().toLowerCase())) return false
+      return filter === 'all' || Boolean(project.review_count)
+    })
+    if (sort === 'name') matches.sort((a, b) => a.title.localeCompare(b.title, locale, { numeric: true }))
+    if (sort === 'length') matches.sort((a, b) => a.duration - b.duration)
+    if (sort === 'recent') matches.sort((a, b) => (b.last_practiced_at ?? '').localeCompare(a.last_practiced_at ?? ''))
+    return matches
+  }, [projects, query, filter, sort, locale])
+
+  const launch = async (project?: Project, mode: 'practice' | 'review' | 'editor' = 'practice') => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const id = project?.id ?? await window.api.startSample()
+      await openProject(id, mode)
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
 
   const openPack = async () => {
     setPackLoading(true)
@@ -79,6 +111,7 @@ export default function LibraryView({ onImport, onDropped }: Props) {
       await removeProject(deleteTarget.id)
       setDeleteTarget(null)
     } catch (reason) {
+      setDeleteTarget(null)
       setError(reason instanceof Error ? reason.message : t('common.deleteFailed'))
     } finally {
       setDeleting(false)
@@ -87,73 +120,85 @@ export default function LibraryView({ onImport, onDropped }: Props) {
 
   return (
     <div className="relative h-full overflow-y-auto" onDragOver={(event) => { event.preventDefault(); setDragging(true) }} onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false) }} onDrop={handleDrop}>
-      <div className="mx-auto max-w-[1180px] px-10 pb-14 pt-10">
-        <section className="flex items-end justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-medium text-[#728076]"><span className="h-1.5 w-1.5 rounded-full bg-mint" /> {t('library.badge')}</div>
-            <h1 className="text-[32px] font-bold leading-tight tracking-[-.035em] text-ink">{t('library.heroTitle')}</h1>
-            <p className="mt-3 text-sm text-muted">{t('library.heroSubtitle')}</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <button className="btn-secondary h-11 px-5" disabled={packLoading} onClick={() => void openPack()}><PackageOpen size={18} />{t('library.importPack')}</button>
-            <button className="btn-accent h-11 px-5" onClick={onImport}><FilePlus2 size={18} />{t('library.importMedia')}</button>
-          </div>
-        </section>
-
-        <section className="mt-8 grid grid-cols-3 gap-4">
-          <StatCard icon={<FolderOpen size={18} />} label={t('library.statMaterials')} value={String(projects.length)} unit={t('library.statMaterialsUnit')} />
-          <StatCard icon={<Clock3 size={18} />} label={t('library.statDuration')} value={formatTime(totalSeconds)} unit={t('library.statDurationUnit')} />
-          <StatCard icon={<AudioLines size={18} />} label={t('library.statLastPracticed')} value={formatRelativeDate(projects.find((p) => p.last_practiced_at)?.last_practiced_at)} unit={t('library.statLastPracticedUnit')} />
-        </section>
-
-        <section className="mt-10">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-3"><h2 className="text-base font-bold">{t('library.myMaterials')}</h2><span className="rounded-full bg-[#e9ebf1] px-2 py-0.5 text-[11px] font-semibold text-muted">{projects.length}</span></div>
-            <div className="relative w-64"><Search size={15} className="absolute left-3 top-2.5 text-[#9ca3b2]" /><input value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 w-full rounded-lg border border-[#e2e5eb] bg-white pl-9 pr-8 text-xs focus:border-accent" placeholder={t('library.searchPlaceholder')} />{query && <button onClick={() => setQuery('')} className="absolute right-2 top-2 text-muted"><X size={15} /></button>}</div>
-          </div>
-
-          {error && <div className="mb-4 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-xs text-red-600"><span>{error}</span><button onClick={() => setError('')}><X size={14} /></button></div>}
-
-          {projects.length === 0 ? (
-            <button onClick={onImport} className="panel group flex w-full flex-col items-center justify-center border-dashed px-8 py-16 text-center transition hover:border-accent hover:bg-[#fbfbff]">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#eef0ff] text-accent transition group-hover:scale-105"><Upload size={28} /></div>
-              <h3 className="mt-5 text-base font-bold">{t('library.emptyTitle')}</h3>
-              <p className="mt-2 max-w-md text-xs leading-6 text-muted">{t('library.emptyFormats')}<br />{t('library.emptyHint')}</p>
-              <span className="btn-secondary mt-5"><FilePlus2 size={16} />{t('library.chooseFile')}</span>
+      <div className="library">
+        <div className="flex items-center gap-3">
+          <h1 className="mr-auto text-[28px] font-semibold tracking-tight">{t('nav.library')}</h1>
+          {projects.length > 0 && (searching ?
+            <input autoFocus type="search" className="field w-60" value={query} onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setSearching(false) } }}
+              onBlur={() => { if (!query) setSearching(false) }} placeholder={t('library.searchPlaceholder')} /> :
+            <button className="icon-btn" title={t('library.searchPlaceholder')} onClick={() => setSearching(true)}><Search size={18} /></button>)}
+          <Menu label={t('ui.import')} primary disabled={packLoading}>
+            <button onClick={onImport}><AudioLines size={16} />{t('library.importMedia')}</button>
+            <button onClick={openPack}><PackageOpen size={16} />{t('library.importPack')}</button>
+          </Menu>
+        </div>
+        {error && <div role="alert" className="mt-4 flex items-center justify-between text-sm text-danger">{error}<button className="icon-btn" onClick={() => setError('')}><X size={16} /></button></div>}
+        {!projects.length ?
+          <section className="empty-library">
+            <Upload size={30} strokeWidth={1.5} className="text-accent" />
+            <h2 className="mt-5 text-lg font-medium">{t('ui.drop')}</h2>
+            <p className="mt-2 text-xs text-muted">MP4 · MKV · MOV · MP3 · WAV · M4A · LWPACK</p>
+            <button className="btn-secondary mt-8" onClick={() => launch()} disabled={busy}>
+              <Play size={14} className="text-accent" fill="currentColor" />{t('studio.sample')} · Two Moons
             </button>
-          ) : filtered.length === 0 ? (
-            <div className="panel py-14 text-center text-sm text-muted">{t('library.noResults', { query })}</div>
-          ) : (
-            <div className="space-y-3">
-              {filtered.map((project, index) => {
-                const segmentCount = project.segment_count ?? 0
-                const completedCount = Math.max(0, Math.min(project.practice_completed_count ?? 0, segmentCount))
-                const completionPercent = segmentCount ? Math.round((completedCount / segmentCount) * 100) : 0
-                const completedRounds = project.practice_rounds ?? 0
-                return (
-                <article key={project.id} onClick={() => void openProject(project.id)} className="panel group relative flex cursor-pointer items-center gap-5 p-4 transition hover:-translate-y-0.5 hover:border-[#d8dcea] hover:shadow-soft">
-                  <div className={`flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center rounded-xl ${accents[index % accents.length]}`}><AudioLines size={24} /><span className="mt-1.5 text-[9px] font-bold tracking-wider">{formatTime(project.duration)}</span></div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2"><h3 className="truncate text-[15px] font-bold text-ink">{project.title}</h3>{project.source_path && project.source_exists === false && <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">{t('common.sourceMissing')}</span>}</div>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted"><span>{t('common.segmentCount', { count: segmentCount })}</span><span>{formatRelativeDate(project.last_practiced_at)}</span>{completedCount > 0 && <span>{t('library.practiceProgress', { percent: completionPercent })}</span>}{completedRounds > 0 && <span>{t('library.practiceRounds', { count: completedRounds })}</span>}<span className="flex items-center gap-1"><HardDrive size={11} />{t('common.storedLocally')}</span></div>
+          </section> :
+          <>
+            <div className="mt-6 flex items-center justify-between border-b border-line">
+              <nav className="tabs">
+                {filters.map(key => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {t(`studio.${key}`)} <span className="text-xs tabular-nums">{key === 'all' ? projects.length : reviewCount}</span>
+                </button>)}
+              </nav>
+              <label className="flex items-center gap-1 text-xs text-muted">
+                <ArrowDownWideNarrow size={15} />
+                <select className="cursor-pointer bg-transparent" aria-label={t('studio.sort')} value={sort} onChange={e => setSort(e.target.value)}>
+                  {(['recent','name','length'] as const).map(key => <option key={key} value={key}>{t(`studio.${key}`)}</option>)}
+                </select>
+              </label>
+            </div>
+            {!filtered.length && <div className="py-16 text-center text-sm text-muted">{query.trim() ? t('library.noResults', { query }) : t('studio.nothing')}</div>}
+            {filtered.map(project => {
+              const { total, done, percent, status } = progressOf(project)
+              const review = filter === 'review'
+              const resume = project === recent && !!project.last_practiced_at && status !== 'done'
+              const action = review ? t('studio.reviewCount', { count: project.review_count ?? 0 }) :
+                status === 'done' ? t('studio.results') : resume || done ? t('ui.continue') : t('nav.practice')
+              return (
+                <article key={project.id} className="material">
+                  <button className="flex min-w-0 items-center gap-4 text-left hover:text-accent" title={project.title + ' · ' + t('studio.edit')} onClick={() => launch(project, 'editor')}>
+                    <span className="monogram">{Array.from(project.title.trim())[0]?.toUpperCase()}</span>
+                    <span className="min-w-0">
+                      <strong className="block truncate text-base font-semibold">{project.title}</strong>
+                      <span className="mt-1 flex items-center gap-2 text-xs tabular-nums text-muted">
+                        {isVisualSource(project.source_path) ? <Clapperboard size={14} /> : <AudioLines size={14} />}
+                        {formatTime(project.duration)} · {t('common.segmentCount', { count: total })}
+                        {project.source_path && project.source_exists === false && <span className="text-danger">{t('common.sourceMissing')}</span>}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="flex items-center gap-3" title={t('studio.progress', { done, total })}>
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-line"><div className="h-full bg-accent" style={{ width: percent + '%' }} /></div>
+                    <span className="w-9 text-right text-xs tabular-nums text-muted">{percent}%</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#e3e6ec] bg-white px-3 text-xs font-medium text-ink transition hover:border-[#cdd2dc] hover:bg-[#fafbfc]" title={t('library.exportTitle')} onClick={(event) => { event.stopPropagation(); setExportTarget(project) }} onDoubleClick={(event) => event.stopPropagation()}><Share2 size={14} />{t('library.export')}</button>
-                    <button className="icon-btn opacity-0 transition group-hover:opacity-100" title={t('library.deleteTitle')} onClick={(event) => { event.stopPropagation(); setDeleteTarget(project) }}><Trash2 size={16} /></button>
-                    <ChevronRight size={18} className="ml-1 text-[#b3b9c5] transition group-hover:translate-x-1 group-hover:text-accent" />
+                  <div className="flex items-center justify-end gap-3">
+                    <button className={resume || review ? 'btn-accent' : 'btn-quiet'} disabled={busy || !total} onClick={() => launch(project, review ? 'review' : 'practice')}>
+                      {review ? <BookOpenCheck size={15} /> : <Play size={13} fill="currentColor" />}{action}
+                    </button>
+                    <Menu label={t('ui.more')}>
+                      <button onClick={() => launch(project, 'editor')}><PencilLine size={15} />{t('studio.edit')}</button>
+                      <button onClick={() => setExportTarget(project)}><Share2 size={15} />{t('library.export')}</button>
+                      <button className="text-danger" onClick={() => setDeleteTarget(project)}><Trash2 size={15} />{t('library.deleteTitle')}</button>
+                    </Menu>
                   </div>
                 </article>
-                )
-              })}
-            </div>
-          )}
-          <p className="mt-5 text-center text-[11px] text-muted">{t('library.footerHint')}</p>
-        </section>
+              )
+            })}
+          </>}
       </div>
-
-      {dragging && <div className="pointer-events-none fixed inset-x-4 bottom-4 top-12 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-white/90 backdrop-blur"><div className="text-center"><Upload size={36} className="mx-auto text-accent" /><p className="mt-4 text-lg font-bold">{t('library.dropTitle')}</p><p className="mt-2 text-sm text-muted">{t('library.dropHint')}</p></div></div>}
-      {packLoading && <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-white/70 backdrop-blur-[2px]"><div className="panel flex items-center gap-3 px-5 py-4 text-sm font-medium"><Loader2 size={18} className="animate-spin text-accent" />{t('library.readingPack')}</div></div>}
-      {deleteTarget && <Modal title={t('library.deleteConfirmTitle')} description={t('library.deleteConfirmDesc', { title: deleteTarget.title })} onClose={() => setDeleteTarget(null)}><div className="px-6 py-5 text-xs leading-5 text-muted">{t('library.deleteConfirmBody')}</div><footer className="flex justify-end gap-3 border-t border-[#eceef3] bg-[#fafbfc] px-6 py-4"><button className="btn-secondary" onClick={() => setDeleteTarget(null)}>{t('common.cancel')}</button><button disabled={deleting} onClick={() => void confirmDelete()} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"><Trash2 size={16} />{deleting ? t('common.deleting') : t('common.confirmDelete')}</button></footer></Modal>}
+      {dragging && <div className="pointer-events-none fixed inset-x-4 bottom-4 top-12 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-sheet backdrop-blur"><div className="text-center"><Upload size={36} className="mx-auto text-accent" /><p className="mt-4 text-lg font-bold">{t('library.dropTitle')}</p><p className="mt-2 text-sm text-muted">{t('library.dropHint')}</p></div></div>}
+      {packLoading && <div className=" fixed inset-0 z-40 flex items-center justify-center bg-sheet backdrop-blur-[2px]"><div className="panel flex items-center gap-3 px-5 py-4 text-sm font-medium"><Loader2 size={18} className="animate-spin text-accent" />{t('library.readingPack')}</div></div>}
+      {deleteTarget && <Modal title={t('library.deleteConfirmTitle')} description={t('library.deleteConfirmDesc', { title: deleteTarget.title })} closeDisabled={deleting} onClose={() => setDeleteTarget(null)}><div className="px-6 py-5 text-xs leading-5 text-muted">{t('library.deleteConfirmBody')}</div><footer className="flex justify-end gap-3 border-t border-line px-6 py-4"><button className="btn-secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>{t('common.cancel')}</button><button disabled={deleting} onClick={() => void confirmDelete()} className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"><Trash2 size={16} />{deleting ? t('common.deleting') : t('common.confirmDelete')}</button></footer></Modal>}
       {exportTarget && <ShareExportDialog project={exportTarget} onClose={() => setExportTarget(null)} />}
       {packPreview && (
         <ShareImportDialog
@@ -170,6 +215,28 @@ export default function LibraryView({ onImport, onDropped }: Props) {
   )
 }
 
-function StatCard({ icon, label, value, unit }: { icon: React.ReactNode; label: string; value: string; unit: string }) {
-  return <div className="panel flex items-center gap-4 px-5 py-4"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f0f2f7] text-[#68738b]">{icon}</div><div><p className="text-[11px] text-muted">{label}</p><div className="mt-1 flex items-baseline gap-2"><span className="text-lg font-bold tracking-tight text-ink">{value}</span><span className="text-[10px] text-[#a0a6b2]">{unit}</span></div></div></div>
+function Menu({ label, primary, disabled, children }: { label: string; primary?: boolean; disabled?: boolean; children: React.ReactNode }) {
+  const [position, setPosition] = useState<React.CSSProperties>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!position) return
+    const dismiss = () => setPosition(undefined)
+    window.addEventListener('scroll', dismiss, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      window.removeEventListener('scroll', dismiss, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [position])
+  return <div onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPosition(undefined) }}
+    onKeyDown={event => { if (event.key === 'Escape') { setPosition(undefined); trigger.current?.focus() } }}>
+    <button ref={trigger} disabled={disabled} className={primary ? 'btn-accent' : 'icon-btn'} title={label} aria-expanded={!!position}
+      onClick={event => {
+        const r = event.currentTarget.getBoundingClientRect()
+        setPosition(position ? undefined : { right: window.innerWidth - r.right, ...(r.bottom + 150 > window.innerHeight ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) })
+      }}>
+      {primary ? <><Plus size={17} />{label}</> : <Ellipsis size={18} />}
+    </button>
+    {position && <div className="menu panel" style={position} onClick={() => setPosition(undefined)}>{children}</div>}
+  </div>
 }

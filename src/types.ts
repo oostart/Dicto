@@ -203,7 +203,7 @@ export interface DesktopApi {
   recordPractice: (projectId: string, result: PracticeResult) => Promise<void>
   getPracticeProgress: (projectId: string) => Promise<PracticeProgress>
   savePracticePosition: (projectId: string, segmentId: number) => Promise<void>
-  completePracticeSegment: (projectId: string, segmentId: number, nextSegmentId: number | null) => Promise<PracticeProgress>
+  completePracticeSegment: (projectId: string, segmentId: number, nextSegmentId: number | null, attempt: Attempt) => Promise<PracticeProgress>
   resetPracticeProgress: (projectId: string, firstSegmentId: number) => Promise<void>
   getSettings: () => Promise<AppSettings>
   saveSettings: (settings: AppSettings) => Promise<void>

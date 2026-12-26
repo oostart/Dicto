@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Captions, Magnet, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Project, Region, Segment } from '../types'
 import { useT } from '../i18n/useT'
@@ -39,7 +39,7 @@ interface Props {
 
 const RULER_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
 const RULER_HEIGHT = 28
-const MIN_AUDIO_HEIGHT = 104
+const MIN_AUDIO_HEIGHT = 75
 const SUBTITLE_HEIGHT = 60
 
 const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function SubtitleTimeline(
@@ -102,6 +102,12 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
     viewport.scrollTo({ left: target, behavior: smooth ? 'smooth' : 'auto' })
   }
   scrollToRef.current = scrollTimeIntoView
+
+  useEffect(() => {
+    if (!playback.ready || !regionRef.current) return
+    playback.seekTo(regionRef.current.start)
+    scrollTimeIntoView(regionRef.current.start, false)
+  }, [playback.ready])
 
   const drag = useTimelineDrag({
     innerRef,
@@ -206,7 +212,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         videoRef={videoRef}
         mediaUrl={media.mediaUrl}
         canShowVideo={media.canShowVideo}
-        isVisualMedia={media.isVisualMedia}
+
         useOriginal={media.useOriginal}
         mediaWarning={media.mediaWarning}
         captionText={captionText}
@@ -224,14 +230,14 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
         onSeekBy={playback.seekBy}
       />
 
-      <section className="panel col-span-3 row-start-2 flex h-full min-h-0 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#eceef3] px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[#5e687e]">
+      <section className="timeline bg-sheet border-t border-line flex h-full min-h-0 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted">
             <Captions size={15} className="text-accent" />
             <span>{t('timeline.title')}</span>
-            <span className="text-[10px] font-normal text-muted">{t('common.segmentCount', { count: segments.length })}</span>
+            <span className="text-xs font-normal text-muted">{t('common.segmentCount', { count: segments.length })}</span>
             {region && (
-              <span className="ml-1 rounded-md bg-[#f0f2ff] px-2 py-1 font-mono text-[10px] font-medium text-accent">
+              <span className="ml-1 rounded-md bg-soft px-2 py-1 font-mono text-xs font-medium text-accent">
                 {formatTimePrecise(region.start)} — {formatTimePrecise(region.end)}
               </span>
             )}
@@ -243,30 +249,30 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
               aria-checked={snapEnabled}
               onClick={(event) => { event.currentTarget.blur(); onSnapEnabledChange(!snapEnabled) }}
               title={t('timeline.snapHint')}
-              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
-                snapEnabled ? 'border-accent/40 bg-[#f0f2ff] text-accent' : 'border-[#e3e6ec] bg-white text-muted hover:text-ink'
+              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-medium transition ${
+                snapEnabled ? 'border-accent bg-soft text-accent' : 'border-line bg-sheet text-muted hover:text-ink'
               }`}
             >
               <Magnet size={12} />
               {t('timeline.snap')}
-              <span className={`relative h-3.5 w-6 rounded-full transition ${snapEnabled ? 'bg-accent' : 'bg-[#d9dde5]'}`}>
-                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow-sm transition ${snapEnabled ? 'left-3' : 'left-0.5'}`} />
+              <span className={`relative h-3.5 w-6 rounded-full transition ${snapEnabled ? 'bg-accent' : 'bg-line'}`}>
+                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-sheet shadow-sm transition ${snapEnabled ? 'left-3' : 'left-0.5'}`} />
               </span>
             </button>
             <button className="icon-btn h-7 w-7" title={t('timeline.fit')} onClick={zoom.fitToViewport} disabled={!playback.ready}><Maximize2 size={13} /></button>
-            <div className="flex items-center rounded-lg bg-[#f2f3f7] p-0.5">
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoom.zoomByPlayhead(0.8)} title={t('timeline.zoomOut')}><ZoomOut size={13} /></button>
-              <span className="w-10 text-center font-mono text-[10px] font-semibold tabular-nums text-muted">{Math.round((zoom.pxPerSec / DEFAULT_ZOOM) * 100)}%</span>
-              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-white hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec >= ZOOM_MAX - 0.01} onClick={() => zoom.zoomByPlayhead(1.25)} title={t('timeline.zoomIn')}><ZoomIn size={13} /></button>
+            <div className="flex items-center rounded-lg bg-canvas p-0.5">
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-sheet hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec <= ZOOM_MIN + 0.01} onClick={() => zoom.zoomByPlayhead(0.8)} title={t('timeline.zoomOut')}><ZoomOut size={13} /></button>
+              <span className="w-10 text-center font-mono text-xs font-semibold tabular-nums text-muted">{Math.round((zoom.pxPerSec / DEFAULT_ZOOM) * 100)}%</span>
+              <button type="button" className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition hover:bg-sheet hover:text-ink disabled:opacity-30" disabled={!playback.ready || zoom.pxPerSec >= ZOOM_MAX - 0.01} onClick={() => zoom.zoomByPlayhead(1.25)} title={t('timeline.zoomIn')}><ZoomIn size={13} /></button>
             </div>
           </div>
         </div>
 
         <div ref={tracksRef} className="flex min-h-0 flex-1">
-          <div className="w-14 shrink-0 overflow-hidden border-r border-[#eef0f4] bg-[#fafbfc] text-[10px] text-muted">
+          <div className="w-14 shrink-0 overflow-hidden border-r border-line bg-canvas text-xs text-muted">
             <div className="flex items-center justify-center" style={{ height: RULER_HEIGHT }}>{t('timeline.ruler')}</div>
-            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: audioHeight }}><AudioLines size={13} /><span>{t('timeline.audioTrack')}</span></div>
-            <div className="flex flex-col items-center justify-center gap-1 border-t border-[#f0f1f4]" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>{t('timeline.subtitleTrack')}</span></div>
+            <div className="flex flex-col items-center justify-center gap-1 border-t border-line" style={{ height: audioHeight }}><AudioLines size={13} /><span>{t('timeline.audioTrack')}</span></div>
+            <div className="flex flex-col items-center justify-center gap-1 border-t border-line" style={{ height: SUBTITLE_HEIGHT }}><Captions size={13} /><span>{t('timeline.subtitleTrack')}</span></div>
           </div>
 
           <div className="relative min-w-0 flex-1">
@@ -282,15 +288,15 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
                 />
 
                 {/* 音轨：波形由视口固定的 canvas 绘制，这里只保留透明轨道与交互层 */}
-                <div className="relative overflow-hidden border-b border-[#eef0f4]" style={{ height: audioHeight }} onPointerDown={drag.beginSeekDrag}>
-                  <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-[#eef1f7]" />
+                <div className="relative overflow-hidden border-b border-line" style={{ height: audioHeight }} onPointerDown={drag.beginSeekDrag}>
+                  <div className="pointer-events-none absolute inset-x-0 top-1/2 z-0 h-px bg-canvas" />
                   {activeSegment && (
                     <div
-                      className="pointer-events-none absolute inset-y-0 z-20 bg-accent/[0.08]"
+                      className="pointer-events-none absolute inset-y-0 z-20 region-tint"
                       style={{ left: activeSegment.start_time * zoom.pxPerSec, width: Math.max(1, (activeSegment.end_time - activeSegment.start_time) * zoom.pxPerSec) }}
                     />
                   )}
-                  {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 text-[10px] text-muted">{t('timeline.drawingWaveform')}</div>}
+                  {!playback.ready && !playback.loadError && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-sheet text-xs text-muted">{t('timeline.drawingWaveform')}</div>}
                 </div>
 
                 <TimelineSubtitleTrack
@@ -307,7 +313,7 @@ const SubtitleTimeline = forwardRef<SubtitleTimelineHandle, Props>(function Subt
                 {/* 练习区间带（覆盖轨道，不拦截操作） */}
                 {region && (
                   <div
-                    className="pointer-events-none absolute z-20 border-x border-accent/30 bg-accent/[0.05]"
+                    className="pointer-events-none absolute z-20 border-x border-accent region-tint"
                     style={{ top: RULER_HEIGHT, bottom: 0, left: region.start * zoom.pxPerSec, width: Math.max(1, (region.end - region.start) * zoom.pxPerSec) }}
                   />
                 )}

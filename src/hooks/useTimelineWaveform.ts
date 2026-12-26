@@ -32,8 +32,8 @@ export function useTimelineWaveform({ ready, getAudioBuffer, projectId, scrollRe
       startTime: viewport.scrollLeft / pxPerSecRef.current,
       pxPerSec: pxPerSecRef.current,
       progressTime: currentTimeRef.current,
-      waveColor: '#c3cce4',
-      progressColor: '#7183ef',
+      waveColor: '#849e93',
+      progressColor: '#25846b',
     })
   }
 

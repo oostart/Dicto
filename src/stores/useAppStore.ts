@@ -1,12 +1,13 @@
 import { create } from 'zustand'
 import { setLocale as setCoreLocale, t } from '../i18n'
-import type { AppSettings, Locale, Project, Region, Segment } from '../types'
+import type { AppSettings, Project, Region, Segment } from '../types'
 import { DEFAULT_SHORTCUTS } from '../utils/shortcuts'
 
-type View = 'library' | 'editor' | 'practice'
+type View = 'library' | 'editor' | 'practice' | 'review'
 
 interface AppState {
   view: View
+  fromLibrary: boolean
   projects: Project[]
   currentProject: Project | null
   segments: Segment[]
@@ -20,7 +21,6 @@ interface AppState {
   setView: (view: View) => void
   setRegion: (region: Region, persist?: boolean) => void
   setSettings: (settings: AppSettings) => void
-  setLocale: (locale: Locale) => Promise<void>
   setCurrentProject: (project: Project) => void
   refreshSegments: () => Promise<void>
   removeProject: (id: string) => Promise<void>
@@ -28,6 +28,7 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set, get) => ({
   view: 'library',
+  fromLibrary: false,
   projects: [],
   currentProject: null,
   segments: [],
@@ -42,11 +43,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   refreshProjects: async () => set({ projects: await window.api.listProjects() }),
   openProject: async (id, view = 'editor') => {
-    const [project, segments] = await Promise.all([window.api.getProject(id), window.api.listSegments(id)])
+    const [project, segments] = await Promise.all([window.api.getProject(id), view === 'review' ? window.api.reviewSegments(id) : window.api.listSegments(id)])
     if (!project) throw new Error(t('error.projectMissing'))
-    const hasSavedRegion = project.last_region_end > project.last_region_start
+    const hasSavedRegion = view !== 'review' && project.last_region_end > project.last_region_start
     const fallback = segments[0] ? { start: segments[0].start_time, end: segments[0].end_time } : null
     set({
+      fromLibrary: view === 'practice' || view === 'review',
       currentProject: project,
       segments,
       view,
@@ -61,29 +63,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRegion: (region, persist = true) => {
     const project = get().currentProject
     set({ region })
-    if (project) {
+    if (project && get().view !== 'review') {
       set({ currentProject: { ...project, last_region_start: region.start, last_region_end: region.end } })
       if (persist) void window.api.saveRegion(project.id, region.start, region.end)
     }
   },
-  setSettings: (settings) => set({ settings }),
-  setLocale: async (locale) => {
-    setCoreLocale(locale)
-    const settings = { ...get().settings, locale }
+  setSettings: (settings) => {
+    setCoreLocale(settings.locale)
     set({ settings })
-    try {
-      await window.api.saveSettings(settings)
-    } catch (error) {
-      console.error('[Dicto] 保存语言设置失败：', error)
-    }
   },
   setCurrentProject: (currentProject) => set({ currentProject }),
   refreshSegments: async () => {
     const project = get().currentProject
-    if (project) set({ segments: await window.api.listSegments(project.id) })
+    if (!project) return
+    const segments = await window.api.listSegments(project.id)
+    if (get().currentProject?.id === project.id && get().view !== 'review') set({ segments })
   },
   removeProject: async (id) => {
     await window.api.deleteProject(id)
-    set({ projects: get().projects.filter((project) => project.id !== id) })
+    await get().refreshProjects()
   },
 }))

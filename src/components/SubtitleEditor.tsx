@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Combine, ListChecks, Scissors } from 'lucide-react'
+import { useImperativeHandle, type Ref, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Undo2, ChevronLeft, ChevronRight, Combine, Keyboard, ListChecks, Scissors, Search } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
 import { useT } from '../i18n/useT'
 import SubtitleTimeline, { type SubtitleTimelineHandle } from './SubtitleTimeline'
@@ -8,12 +8,10 @@ import { clamp, formatTime, formatTimePrecise, parseTimeInput } from '../utils/f
 import { formatShortcut, isModifierOnlyShortcut, matchesShortcut } from '../utils/shortcuts'
 
 const MIN_SPAN = 0.1
-const ROW1_MIN = 300
-const ROW1_MAX = 420
 const EDITOR_ACTIONS = ['editorPlayPause', 'editorReplay', 'editorSeekBackward', 'editorSeekForward', 'editorSeekBackwardFine', 'editorSeekForwardFine', 'editorUndo'] as const
 
-export default function SubtitleEditor() {
-  const { currentProject: project, segments, region, setRegion, setView, goLibrary, refreshSegments, settings, setSettings } = useAppStore()
+export default function SubtitleEditor({ startRef }: { startRef: Ref<() => void> }) {
+  const { currentProject: project, segments, region, setRegion, setView, refreshSegments, settings, setSettings } = useAppStore()
   const t = useT()
   const timelineRef = useRef<SubtitleTimelineHandle>(null)
   const undoLastRef = useRef<() => Promise<void>>(async () => {})
@@ -28,6 +26,11 @@ export default function SubtitleEditor() {
     return segments.filter((segment) => segment.start_time <= region.start + 0.02).at(-1)?.id ?? segments[0].id
   })
   const [playbackRate, setPlaybackRate] = useState(settings.playbackRate)
+  useEffect(() => setPlaybackRate(settings.playbackRate), [settings.playbackRate])
+  const [find, setFind] = useState('')
+  const [help, setHelp] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const selectedRef = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -74,7 +77,15 @@ export default function SubtitleEditor() {
       else if (action === 'editorUndo') void undoLastRef.current()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest?.('[data-shortcut-recorder]')) return
+      if (document.querySelector('dialog[open]')) return
+      if ((event.ctrlKey || event.metaKey) && event.code === 'KeyF' &&
+          !EDITOR_ACTIONS.some(item => matchesShortcut(event, shortcuts[item]))) {
+        event.preventDefault()
+        setHelp(false)
+        requestAnimationFrame(() => searchRef.current?.select())
+        return
+      }
+      if (event.target === searchRef.current) return
       const pending = pendingModifierRef.current
       if (pending) {
         if (pending.code === event.code) {
@@ -96,6 +107,7 @@ export default function SubtitleEditor() {
       runShortcut(action)
     }
     const onKeyUp = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) { pendingModifierRef.current = null; return }
       const pending = pendingModifierRef.current
       if (!pending || pending.code !== event.code) return
       pendingModifierRef.current = null
@@ -115,6 +127,14 @@ export default function SubtitleEditor() {
   }, [settings.shortcuts])
 
   const ordered = useMemo(() => [...localSegments].sort((a, b) => a.seq_index - b.seq_index), [localSegments])
+  const matches = useMemo(() => {
+    const needle = find.trim().toLowerCase()
+    return needle ? ordered.filter(item => item.text.toLowerCase().includes(needle)) : ordered
+  }, [find, ordered])
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [activeId, help, find])
+
   const activeSegment = localSegments.find((segment) => segment.id === activeId) ?? null
   activeSegmentRef.current = activeSegment
   const activeIndex = activeSegment ? ordered.findIndex((segment) => segment.id === activeSegment.id) : -1
@@ -280,7 +300,7 @@ export default function SubtitleEditor() {
   undoLastRef.current = undoLast
 
   const startPractice = async () => {
-    if (!project) return
+    if (!project || busy) return
     const target = region && region.end > region.start
       ? region
       : activeSegment
@@ -289,36 +309,32 @@ export default function SubtitleEditor() {
     if (!target) return
     try {
       await window.api.saveRegion(project.id, target.start, target.end)
-    } finally {
-      setView('practice')
+      if (useAppStore.getState().view === 'editor') setView('practice')
+    } catch (reason) {
+      setError(String(reason))
     }
   }
+  useImperativeHandle(startRef, () => startPractice)
 
   if (!project) return null
 
   return (
-    <div className="h-full overflow-hidden p-5">
-      <div
-        className="mx-auto grid h-full min-h-0 max-w-[1480px] gap-4"
-        style={{
-          gridTemplateColumns: 'clamp(200px, 17vw, 236px) minmax(0, 1fr) 336px',
-          // 小窗口下压缩顶部预览/属性区，保证时间轴的最小可用高度（含应用标题栏 40px）
-          gridTemplateRows: `clamp(${ROW1_MIN}px, 44vh, ${ROW1_MAX}px) minmax(0, 1fr)`,
-        }}
-      >
-        <aside className="panel col-start-1 row-start-1 flex min-h-0 flex-col overflow-hidden">
-          <div className="flex shrink-0 items-center gap-1.5 border-b border-[#eceef3] px-2.5 py-2">
-            <button className="icon-btn -ml-1 h-8 w-8" onClick={goLibrary} title={t('editor.backToLibrary')}><ArrowLeft size={17} /></button>
-            <span className="text-[10px] font-medium text-muted">{t('editor.backToLibrary')}</span>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
-            <h1 className="break-words text-[15px] font-bold leading-6">{project.title}</h1>
-            <p className="mt-1 text-[10px] text-muted">{t('editor.durationAndSegments', { duration: formatTime(mediaDuration, true), count: localSegments.length })}</p>
-
-            <div className="mt-4 rounded-lg bg-[#f7f8fb] p-2.5">
-              <p className="text-[10px] font-semibold text-muted">{t('editor.shortcuts')}</p>
-              <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-[#5a6478]">
+    <div className="flex h-full flex-col">
+      <div className="rail border-b border-line px-6">
+        <h1 title={project.title}>{project.title}</h1>
+        <span className="whitespace-nowrap font-mono text-xs text-muted">{formatTime(mediaDuration)}</span>
+        <div className="flex-1" />
+        <button className="icon-btn" disabled={busy} title={t('editor.shortcutUndo', { keys: formatShortcut(settings.shortcuts.editorUndo) })} onClick={() => void undoLast()}><Undo2 size={17} /></button>
+        <button aria-pressed={help} title={t('editor.shortcuts')} className="icon-btn" onClick={() => setHelp(!help)}><Keyboard size={18} /></button>
+        <button className="btn-accent" disabled={busy || !segments.length || !region} onClick={() => void startPractice()}>
+          {t('studio.start')}<ChevronRight size={16} />
+        </button>
+      </div>
+      <div className="editor-layout">
+        <aside className="transcript flex min-h-0 flex-col overflow-hidden border-r border-line bg-sheet py-3">
+          {help ? <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+              <p className="text-xs font-semibold text-muted">{t('editor.shortcuts')}</p>
+              <ul className="mt-1.5 space-y-1 text-xs leading-4 text-muted">
                 <li>{t('editor.shortcutPlayPause', { keys: formatShortcut(settings.shortcuts.editorPlayPause) })}</li>
                 <li>{t('editor.shortcutReplay', { keys: formatShortcut(settings.shortcuts.editorReplay) })}</li>
                 <li>{t('editor.shortcutSeek', { backward: formatShortcut(settings.shortcuts.editorSeekBackward), forward: formatShortcut(settings.shortcuts.editorSeekForward) })}</li>
@@ -328,14 +344,32 @@ export default function SubtitleEditor() {
                 <li>{t('editor.shortcutCtrlWheel')}</li>
                 <li>{t('editor.shortcutDoubleClick')}</li>
               </ul>
+          </div> : <>
+            <div className="relative mx-3 mb-2 mt-1 flex items-center">
+              <Search size={13} className="absolute left-2 text-muted" />
+              <input ref={searchRef} type="search" className="field min-w-0 flex-1 bg-canvas pl-7" placeholder={t('studio.find')} aria-label={t('studio.find')} value={find} onChange={event => setFind(event.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') { setFind(''); e.currentTarget.blur() }
+                  if (e.key === 'Enter' && matches.length) {
+                    const index = matches.findIndex(item => item.id === activeId)
+                    selectSegment(matches[(index + 1) % matches.length].id)
+                  }
+                }} />
+              {find && <span className="ml-2 text-xs text-muted">{t('studio.matches', { count: matches.length })}</span>}
             </div>
-          </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2">
+              {!matches.length && <p className="p-3 text-center text-xs text-muted">{t('studio.none')}</p>}
+              {matches.map(item => (
+                <button key={item.id} ref={item.id === activeId ? selectedRef : null} aria-current={item.id === activeId}
+                  className="flex w-full items-baseline gap-2 rounded-lg px-3 py-3 text-left text-[13px] hover:bg-canvas aria-[current=true]:bg-soft aria-[current=true]:text-accent"
+                  onClick={() => selectSegment(item.id)} title={item.text}>
+                  <span className="shrink-0 font-mono text-xs opacity-70">{formatTime(item.start_time)}</span>
+                  <span className="line-clamp-2 break-words">{item.text}</span>
+                </button>
+              ))}
+            </div>
+          </>}
 
-          <div className="shrink-0 border-t border-[#eceef3] p-3">
-            <button className="btn-accent w-full" disabled={!segments.length || !region} onClick={() => void startPractice()}>
-              {t('editor.startPractice')}<ChevronRight size={17} />
-            </button>
-          </div>
         </aside>
 
         <SubtitleTimeline
@@ -353,14 +387,12 @@ export default function SubtitleEditor() {
           onTimesChange={commitTimes}
         />
 
-        <aside className="panel col-start-3 row-start-1 flex min-h-0 flex-col overflow-hidden">
+        <aside className="inspector">
           <SegmentInspector
             segment={activeSegment}
             index={activeIndex}
             total={ordered.length}
             duration={mediaDuration}
-            gapPrev={activeSegment && prevSegment ? activeSegment.start_time - prevSegment.end_time : null}
-            gapNext={activeSegment && nextSegment ? nextSegment.start_time - activeSegment.end_time : null}
             busy={busy}
             error={error}
             onSaveText={saveText}
@@ -383,8 +415,6 @@ interface InspectorProps {
   index: number
   total: number
   duration: number
-  gapPrev: number | null
-  gapNext: number | null
   busy: boolean
   error: string
   onSaveText: (text: string) => Promise<void>
@@ -396,7 +426,7 @@ interface InspectorProps {
 }
 
 function SegmentInspector({
-  segment, index, total, duration, gapPrev, gapNext, busy, error,
+  segment, index, total, duration, busy, error,
   onSaveText, onTimesChange, onSplit, onMerge, onPrev, onNext,
 }: InspectorProps) {
   const [text, setText] = useState(segment?.text ?? '')
@@ -406,13 +436,6 @@ function SegmentInspector({
   useEffect(() => {
     setText(segment?.text ?? '')
   }, [segment?.id, segment?.text])
-
-  useEffect(() => {
-    const element = textareaRef.current
-    if (!element) return
-    element.style.height = 'auto'
-    element.style.height = `${element.scrollHeight}px`
-  }, [text])
 
   const save = async () => {
     if (!segment) return
@@ -427,81 +450,55 @@ function SegmentInspector({
   if (!segment) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-        <ListChecks size={24} className="text-[#b4bac7]" />
-        <p className="mt-3 text-xs font-medium text-[#616b7f]">{t('editor.emptyTitle')}</p>
+        <ListChecks size={24} className="text-muted" />
+        <p className="mt-3 text-xs font-medium text-muted">{t('editor.emptyTitle')}</p>
         <p className="mt-1.5 text-[11px] leading-5 text-muted">{t('editor.emptyHint')}</p>
       </div>
     )
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="border-b border-[#eceef3] px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <ListChecks size={16} className="text-accent" />
-            <h2 className="truncate text-sm font-bold">{t('editor.segmentOf', { index: index + 1, total })}</h2>
-          </div>
-          <div className="flex items-center overflow-hidden rounded-lg border border-[#e2e5ed] bg-white">
-            <button type="button" disabled={index <= 0} onClick={(event) => { event.currentTarget.blur(); onPrev() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title={t('editor.prevSegment')}><ChevronLeft size={14} /></button>
-            <span className="h-3 w-px bg-[#e9ebf1]" />
-            <button type="button" disabled={index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onNext() }} className="flex h-6 w-6 items-center justify-center text-muted transition hover:bg-[#f2f4f9] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" title={t('editor.nextSegment')}><ChevronRight size={14} /></button>
-          </div>
-        </div>
-        <p className="mt-1 font-mono text-[10px] text-muted">{formatTimePrecise(segment.start_time)} — {formatTimePrecise(segment.end_time)}</p>
+    <div className="editor-fields">
+      <header className="flex items-center gap-2">
+        <h2 className="mr-auto text-sm font-medium text-muted">{t('editor.segmentOf', { index: index + 1, total })}</h2>
+        <button type="button" disabled={index <= 0} onClick={onPrev} className="icon-btn" title={t('editor.prevSegment')}><ChevronLeft size={17} /></button>
+        <button type="button" disabled={index >= total - 1} onClick={onNext} className="icon-btn" title={t('editor.nextSegment')}><ChevronRight size={17} /></button>
       </header>
+      {error && <div role="alert" className="text-xs text-danger">{error}</div>}
+      <textarea aria-label={t('ui.current')}
+        ref={textareaRef}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => void save()}
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+            event.preventDefault()
+            void save()
+          }
+        }}
+        rows={3}
+        className="field block w-full resize-none px-4 py-3 text-base leading-7"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />{t('editor.splitHere')}</button>
+        <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />{t('editor.mergeNext')}</button>
+      </div>
 
-      {error && <div className="bg-red-50 px-4 py-2 text-[11px] text-red-600">{error}</div>}
-
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="rounded-xl border border-[#e7eaf2] bg-[#fbfcff] p-1">
-          <textarea
-            ref={textareaRef}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onBlur={() => void save()}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault()
-                void save()
-              }
-            }}
-            rows={3}
-            className="block w-full resize-none overflow-hidden rounded-lg bg-transparent px-2 py-1.5 text-[13px] leading-6 text-[#303b52] outline-none focus:bg-white focus:ring-1 focus:ring-accent"
-          />
-        </div>
-        <div className="mt-1.5 grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy} onClick={(event) => { event.currentTarget.blur(); onSplit(textareaRef.current?.selectionStart) }}><Scissors size={13} />{t('editor.splitHere')}</button>
-          <button type="button" className="btn-secondary px-2 py-2 text-xs" disabled={busy || index >= total - 1} onClick={(event) => { event.currentTarget.blur(); onMerge() }}><Combine size={13} />{t('editor.mergeNext')}</button>
-        </div>
-
-        <div className="mt-4 rounded-xl bg-[#f7f8fb] p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold text-muted">{t('editor.timeRange')}</span>
-            <span className="font-mono text-[10px] text-[#5a6478]">{t('editor.spanDuration', { seconds: (segment.end_time - segment.start_time).toFixed(2) })}</span>
-          </div>
-          <div className="mt-2 space-y-1">
-            <TimeField
-              label={t('editor.startTime')}
-              value={segment.start_time}
-              min={0}
-              max={Math.max(0, segment.end_time - MIN_SPAN)}
-              onChange={(value, persist) => onTimesChange(value, segment.end_time, persist)}
-            />
-            <TimeField
-              label={t('editor.endTime')}
-              value={segment.end_time}
-              min={segment.start_time + MIN_SPAN}
-              max={Math.max(segment.start_time + MIN_SPAN, duration || segment.end_time)}
-              onChange={(value, persist) => onTimesChange(segment.start_time, value, persist)}
-            />
-          </div>
-          <div className="mt-2 flex justify-between text-[10px] text-muted">
-            <span>{t('editor.gapPrev', { value: gapPrev === null ? '—' : `${gapPrev.toFixed(2)}s` })}</span>
-            <span>{t('editor.gapNext', { value: gapNext === null ? '—' : `${gapNext.toFixed(2)}s` })}</span>
-          </div>
-          <p className="mt-2 text-[10px] leading-4 text-muted">{t('editor.timeDragHint')}</p>
-        </div>
+      <div className="times">
+        <TimeField
+          label={t('editor.startTime')}
+          value={segment.start_time}
+          min={0}
+          max={Math.max(0, segment.end_time - MIN_SPAN)}
+          onChange={(value, persist) => onTimesChange(value, segment.end_time, persist)}
+        />
+        <TimeField
+          label={t('editor.endTime')}
+          value={segment.end_time}
+          min={segment.start_time + MIN_SPAN}
+          max={Math.max(segment.start_time + MIN_SPAN, duration || segment.end_time)}
+          onChange={(value, persist) => onTimesChange(segment.start_time, value, persist)}
+        />
       </div>
     </div>
   )
@@ -577,7 +574,7 @@ function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
 
   return (
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[10px] text-muted">{label}</span>
+      <span className="text-xs text-muted">{label}</span>
       {editing ? (
         <input
           ref={inputRef}
@@ -588,7 +585,7 @@ function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
             if (event.key === 'Enter') commit()
             else if (event.key === 'Escape') setEditing(false)
           }}
-          className="w-[104px] rounded-md border border-accent bg-white px-2 py-1 text-right font-mono text-sm font-semibold text-ink outline-none"
+          className="w-[104px] rounded-md border border-accent bg-sheet px-2 py-1 text-right font-mono text-sm font-semibold text-ink outline-none"
           title={t('editor.timeInputHint')}
         />
       ) : (
@@ -597,7 +594,7 @@ function TimeField({ label, value, min, max, onChange }: TimeFieldProps) {
           onMouseDown={startDrag}
           onDoubleClick={openEditor}
           title={t('editor.timeDragHint')}
-          className="-mr-1 cursor-ew-resize select-none rounded-md px-1.5 py-1 font-mono text-sm font-semibold text-ink transition hover:bg-white hover:text-accent hover:ring-1 hover:ring-[#d9ddea]"
+          className="-mr-1 cursor-ew-resize select-none rounded-md px-1.5 py-1 font-mono text-sm font-semibold text-ink transition hover:bg-sheet hover:text-accent hover:ring-1 hover:ring-line"
         >
           {formatTimePrecise(value)}
         </button>
