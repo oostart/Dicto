@@ -1,6 +1,6 @@
 {
   "name": "dicto",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "本地音视频精听与听写训练应用",
   "main": "out/main/main.js",
   "author": "Dicto",
