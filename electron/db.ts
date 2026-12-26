@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { PracticeProgress, PracticeResult, Project, Segment } from '../src/types'
+import type { Attempt, PracticeDay, PracticeProgress, PracticeResult, Project, Segment } from '../src/types'
 import { tm } from './i18n'
 import { projectFolderName } from './paths'
 
@@ -63,6 +63,19 @@ export function initDatabase(dir: string) {
       practiced_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+    CREATE INDEX IF NOT EXISTS idx_logs_project ON practice_logs(project_id, practiced_at);
+    -- Keep event history when a subtitle is merged. Undo restores the same AUTOINCREMENT id.
+    CREATE TABLE IF NOT EXISTS sentence_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      segment_id INTEGER NOT NULL,
+      errors INTEGER NOT NULL,
+      hints INTEGER NOT NULL,
+      practiced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_attempts_segment ON sentence_attempts(segment_id, id);
+    CREATE INDEX IF NOT EXISTS idx_attempts_date ON sentence_attempts(practiced_at);
+    CREATE INDEX IF NOT EXISTS idx_attempts_project ON sentence_attempts(project_id, practiced_at);
     CREATE TABLE IF NOT EXISTS practice_progress (
       project_id TEXT PRIMARY KEY,
       current_segment_id INTEGER,
@@ -224,11 +237,49 @@ export function migrateProjectFolders() {
   }
 }
 
+// Only live subtitles qualify. A clean pass retires a sentence until the next miss.
+const needsReview = `EXISTS (
+  SELECT 1 FROM sentence_attempts a
+  WHERE a.id = (SELECT MAX(id) FROM sentence_attempts WHERE segment_id = s.id)
+    AND (a.errors > 0 OR a.hints > 0)
+)`
+
+export function reviewSegments(projectId: string): Segment[] {
+  return db.prepare(`SELECT s.* FROM segments s WHERE s.project_id = ? AND ${needsReview}
+    ORDER BY s.seq_index`).all(projectId) as Segment[]
+}
+
+export function practiceWeek(): PracticeDay[] {
+  return db.prepare(`
+    SELECT date(practiced_at, 'localtime') AS date, COUNT(*) AS count,
+      SUM(errors = 0 AND hints = 0) AS clean
+    FROM sentence_attempts
+    WHERE practiced_at >= datetime('now', 'localtime', 'start of day', '-6 days', 'utc')
+    GROUP BY date ORDER BY date
+  `).all() as PracticeDay[]
+}
+
+export function recordAttempt(projectId: string, segmentId: number, attempt: Attempt) {
+  if (![attempt.errors, attempt.hints].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new RangeError('Invalid attempt counts')
+  }
+  const result = db.prepare(`
+    INSERT INTO sentence_attempts(project_id, segment_id, errors, hints)
+    SELECT project_id, id, ?, ? FROM segments WHERE project_id = ? AND id = ?
+  `).run(attempt.errors, attempt.hints, projectId, segmentId)
+  if (!result.changes) throw new Error(tm('error.segmentMissing'))
+}
+
 export function listProjects(): Project[] {
   return db.prepare(`
     SELECT p.*,
       (SELECT COUNT(*) FROM segments s WHERE s.project_id = p.id) AS segment_count,
-      (SELECT MAX(l.practiced_at) FROM practice_logs l WHERE l.project_id = p.id) AS last_practiced_at,
+      (SELECT COUNT(*) FROM segments s WHERE s.project_id = p.id AND ${needsReview}) AS review_count,
+      NULLIF(MAX(
+        COALESCE((SELECT MAX(practiced_at) FROM practice_logs WHERE project_id = p.id), ''),
+        COALESCE((SELECT MAX(practiced_at) FROM sentence_attempts WHERE project_id = p.id), ''),
+        COALESCE((SELECT MAX(completed_at) FROM practice_segment_completions WHERE project_id = p.id), '')
+      ), '') AS last_practiced_at,
       (SELECT COUNT(*) FROM practice_segment_completions c WHERE c.project_id = p.id) AS practice_completed_count,
       COALESCE((SELECT completed_rounds FROM practice_progress pp WHERE pp.project_id = p.id), 0) AS practice_rounds
     FROM projects p ORDER BY p.updated_at DESC
@@ -391,8 +442,9 @@ export function savePracticePosition(projectId: string, segmentId: number) {
   `).run(projectId, segmentId)
 }
 
-export function completePracticeSegment(projectId: string, segmentId: number, nextSegmentId: number | null): PracticeProgress {
+export function completePracticeSegment(projectId: string, segmentId: number, nextSegmentId: number | null, attempt?: Attempt): PracticeProgress {
   db.transaction(() => {
+    if (attempt) recordAttempt(projectId, segmentId, attempt)
     savePracticePosition(projectId, nextSegmentId ?? segmentId)
     db.prepare('INSERT OR IGNORE INTO practice_segment_completions (project_id, segment_id) VALUES (?, ?)').run(projectId, segmentId)
     const total = (db.prepare('SELECT COUNT(*) AS count FROM segments WHERE project_id = ?').get(projectId) as { count: number }).count

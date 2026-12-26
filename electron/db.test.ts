@@ -14,6 +14,9 @@ import {
   listProjects,
   listSegments,
   mergeSegment,
+  practiceWeek,
+  recordAttempt,
+  reviewSegments,
   resetPracticeProgress,
   savePracticePosition,
   splitSegment,
@@ -181,5 +184,81 @@ describe('校对操作撤回', () => {
     expect(listSegments('project-1')).toEqual(afterSplit)
     expect(undoLastEdit('project-1')).toBe(segmentIds[0])
     expect(listSegments('project-1')).toEqual(initial)
+  })
+})
+
+describe('难句与练习日历', () => {
+  const project = 'project-1'
+  const missed = { errors: 1, hints: 0 }
+  const clean = { errors: 0, hints: 0 }
+
+  it('错键和提示均入列，按字幕顺序去重，以最近一次为准', () => {
+    const [first, second, last] = segmentIds
+    completePracticeSegment(project, second, last, { errors: 0, hints: 1 })
+    completePracticeSegment(project, first, last, missed)
+    recordAttempt(project, second, missed)
+    expect(reviewSegments(project).map(s => s.id)).toEqual([first, second])
+    expect(listProjects()[0].review_count).toBe(2)
+    const before = getPracticeProgress(project)
+    recordAttempt(project, first, clean)
+    expect(reviewSegments(project).map(s => s.id)).toEqual([second])
+    expect(getPracticeProgress(project)).toEqual(before)
+    expect(practiceWeek()).toMatchObject([{ count: 4, clean: 1 }])
+    recordAttempt(project, first, missed)
+    expect(listProjects()[0].review_count).toBe(2)
+  })
+
+  it('重置不丢失历史，重开库后仍可回练，删除材料清理历史', () => {
+    completePracticeSegment(project, segmentIds[0], segmentIds[1], missed)
+    resetPracticeProgress(project, segmentIds[0])
+    closeDatabase()
+    initDatabase(dataDir)
+    expect(reviewSegments(project)).toHaveLength(1)
+    expect(practiceWeek()).toMatchObject([{ count: 1, clean: 0 }])
+    expect(listProjects()[0].last_practiced_at).toBeTruthy()
+    deleteProject(project)
+    expect(practiceWeek()).toEqual([])
+  })
+
+  it('合并隐藏移除的难句，撤回恢复，日历保留原始记录', () => {
+    recordAttempt(project, segmentIds[1], missed)
+    mergeSegment(segmentIds[0])
+    expect(reviewSegments(project)).toHaveLength(0)
+    expect(practiceWeek()).toMatchObject([{ count: 1 }])
+    undoLastEdit(project)
+    expect(reviewSegments(project)[0].id).toBe(segmentIds[1])
+  })
+
+  it('无效的统计和跨项目段落不会改变进度', () => {
+    createProject({ id: 'other', title: 'Other', duration: 1, audio_path: 'a.wav', source_path: '' })
+    expect(() => completePracticeSegment(project, segmentIds[0], null, { errors: -1, hints: 0 })).toThrow()
+    expect(() => recordAttempt('other', segmentIds[0], clean)).toThrow()
+    expect(practiceWeek()).toEqual([])
+    expect(getPracticeProgress(project).completedSegmentIds).toEqual([])
+  })
+
+  it('按本地日期统计最近七天，包括第七天零点', () => {
+    recordAttempt(project, segmentIds[0], missed)
+    const probe = new Database(path.join(dataDir, 'database.sqlite'))
+    try {
+      probe.exec("UPDATE sentence_attempts SET practiced_at=datetime('now','localtime','start of day','-6 days','utc')")
+      expect(practiceWeek()).toHaveLength(1)
+      probe.exec("UPDATE sentence_attempts SET practiced_at=datetime(practiced_at,'-1 second')")
+      expect(practiceWeek()).toHaveLength(0)
+    } finally {
+      probe.close()
+    }
+  })
+
+  it('旧库直接升级，保留完成记录，不推断历史错键', () => {
+    const progress = completePracticeSegment(project, segmentIds[0], segmentIds[1])
+    closeDatabase()
+    const old = new Database(path.join(dataDir, 'database.sqlite'))
+    old.exec('DROP TABLE sentence_attempts')
+    old.close()
+    initDatabase(dataDir)
+    expect(getPracticeProgress(project)).toEqual(progress)
+    expect(practiceWeek()).toEqual([])
+    expect(reviewSegments(project)).toEqual([])
   })
 })

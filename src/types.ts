@@ -11,6 +11,7 @@ export interface Project {
   segment_count?: number
   last_practiced_at?: string | null
   practice_completed_count?: number
+  review_count?: number
   practice_rounds?: number
   audio_url?: string
   source_url?: string
@@ -59,6 +60,17 @@ export interface AppSettings {
   snapEnabled: boolean
   locale: Locale
   shortcuts: ShortcutMap
+}
+
+export interface Attempt {
+  errors: number
+  hints: number
+}
+
+export interface PracticeDay {
+  date: string
+  count: number
+  clean: number
 }
 
 export interface PracticeResult {
