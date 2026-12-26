@@ -1,11 +1,28 @@
+# Dependencies and interpreter caches
 node_modules/
 .venv/
 __pycache__/
+*.pyc
+
+# Electron, bundled speech runtime and installers
 out/
 release/
 dist/
+
+# Local practice data, exported lessons and credentials
 data/
+database.sqlite
+database.sqlite-*
+*.lwpack
+.env
+.env.*
+!.env.example
+
+# Tests, tooling and local workspaces
+coverage/
+*.tsbuildinfo
 *.log
 .DS_Store
+Thumbs.db
 .screenshots/
 .trae/
