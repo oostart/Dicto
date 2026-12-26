@@ -22,6 +22,7 @@ export const zh: Record<keyof typeof en, string> = {
   'app.language': '语言',
   'app.loadingLibrary': '正在打开你的本地练习库…',
   'app.loadFailed': '启动失败',
+  'app.retryLoad': '重新加载',
   'app.initFailed': '应用初始化失败',
   'app.languageEnglish': 'English',
   'app.languageChinese': '中文',

@@ -20,6 +20,8 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src'),
+    // Keep Vite and Electron on the same loopback address even when Node prefers ::1.
+    server: { host: '127.0.0.1' },
     plugins: [react()],
     build: {
       rollupOptions: { input: resolve(__dirname, 'src/index.html') },

@@ -20,6 +20,7 @@ export const en = {
   'app.language': 'Language',
   'app.loadingLibrary': 'Opening your practice library…',
   'app.loadFailed': 'Startup failed',
+  'app.retryLoad': 'Retry',
   'app.initFailed': 'Failed to initialize the app',
   'app.languageEnglish': 'English',
   'app.languageChinese': '中文',

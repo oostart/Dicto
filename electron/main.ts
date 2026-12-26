@@ -404,6 +404,32 @@ function registerIpcHandlers() {
   ipcMain.handle('data:relocate', (event, target: string) => relocateDataDir(event, target))
 }
 
+async function loadInterface(win: BrowserWindow) {
+  while (!win.isDestroyed()) {
+    try {
+      if (isDev) await win.loadURL(process.env.ELECTRON_RENDERER_URL!)
+      else await win.loadFile(path.join(__dirname, '../renderer/index.html'))
+      return
+    } catch (error) {
+      if (win.isDestroyed()) return
+      console.error('[Dicto] 页面加载失败', error)
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'error',
+        title: 'Dicto',
+        message: tm('app.loadFailed'),
+        detail: error instanceof Error ? error.message : String(error),
+        buttons: [tm('app.retryLoad'), tm('common.close')],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      if (response !== 0) {
+        if (!win.isDestroyed()) win.close()
+        return
+      }
+    }
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -428,8 +454,7 @@ function createWindow() {
     if (url !== mainWindow?.webContents.getURL()) event.preventDefault()
   })
 
-  if (isDev) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL!)
-  else mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  void loadInterface(mainWindow)
 }
 
 app.whenReady().then(() => {
